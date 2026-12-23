@@ -38,18 +38,23 @@ Seeded on 2026-12-23 from DoS commit `e18b981`. Fixes can move between the two r
 - Windows 11. The Bash tool is msys2 bash with no python. Run Linux work in WSL (Ubuntu 26.04): write the script to
   the scratchpad first, then run `MSYS_NO_PATHCONV=1 wsl.exe -d Ubuntu -- bash /mnt/c/.../script.sh`. Inline
   quoting through wsl.exe loses `$vars`.
-- armhf builds run in a Docker container (Debian bullseye, clang-20). `scripts/docker/setup_build_container.sh`
-  creates it. `DOS_BUILD_CONTAINER`, `DOS_SRC` and `PORT` choose the name and mounts (project → `/port`, sources →
-  `/src`). Use a separate container and source folder for this game (for example `por-mister-build` and
-  `~/por-mister/src`), so the two games' NitroSDK-PC changes don't mix. The container stops when WSL restarts: run
-  `docker start <name>` before each use.
+- armhf builds run in the Docker container `por-mister-build` (Debian bullseye, clang-20, qemu-arm), made by
+  `scripts/docker/setup_build_container.sh` (`POR_BUILD_CONTAINER`, `POR_SRC`, `POR_SHARED_SRC`, `POR_BUILD_IMAGE`).
+  Mounts: project → `/port`, `~/por-mister/src` → `/src`, and `~/dos-mister/src` read-only at its own path, because
+  `~/por-mister/src` holds its own NitroSDK-PC but only symlinks to the shared sources (ntrtwl, Pinedra, SDL3 and
+  `armhf-prefix`, `pnd-emu`, pokediamond, `tools/dsd`). It was created from `por-mister-base`, a commit of the DoS
+  container. The container stops when WSL restarts: run `docker start por-mister-build` before each use.
+- **The ROM:** `~/por-mister/src/Roms/Castlevania - Portrait of Ruin (USA).nds`, game code ACBE, revision 0,
+  67,108,864 bytes, SHA-1 `382602e3615b2282eead584014125e71b5b0f033`.
 - Many copied scripts still say `dos-mister`, `dos_` or `DoS`. Rename them as each one is put to use.
 - `gh` is not installed; Windows git pushes fine. For GitHub's API, use `C:/Windows/System32/curl.exe` (it uses the
   Windows certificate store; Git Bash's curl fails TLS here) with the token from `git credential fill`. Never print
   the token, and never use `-k`.
 - Commits use the repo-local identity lucasborin9 with the GitHub noreply email.
 
-## Sources (in WSL; DoS's are in `~/dos-mister/src`)
+## Sources (in WSL; PoR's in `~/por-mister/src`, DoS's in `~/dos-mister/src`)
+- PoR's NitroSDK-PC checkout is `~/por-mister/src/nitrosdk-pc`: `2b9e51f` plus `patches/nitrosdk-pc-dos.patch`, applied
+  on 2026-12-23. PoR's own changes go there.
 - **NitroSDK-PC:** `gitlab.melodicalbuild.com/pokemon/nitrosdk-pc`, MIT. DoS used commit `2b9e51f` plus
   `patches/nitrosdk-pc-dos.patch`. That patch holds the host work (Pinedra hooks, sound, input, timers, VRAM mirrors)
   plus DoS-specific parts, such as rules for SDK versions older than 3 and the wireless stubs. Split those out as

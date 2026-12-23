@@ -6,18 +6,23 @@
 # Run inside WSL: bash scripts/docker/setup_build_container.sh
 set -euo pipefail
 
-NAME="${DOS_BUILD_CONTAINER:-dos-mister-build}"
-SRC="${DOS_SRC:-$HOME/dos-mister/src}"
+NAME="${POR_BUILD_CONTAINER:-por-mister-build}"
+SRC="${POR_SRC:-$HOME/por-mister/src}"
+# Sources shared with the Dawn of Sorrow port (ntrtwl, Pinedra, SDL3, pokediamond, dsd): $SRC links into this
+# folder, so it is mounted read-only at the same path for the links to resolve inside the container too
+SHARED="${POR_SHARED_SRC:-$HOME/dos-mister/src}"
+# A base image that already has the toolchain (for example a commit of the DoS container) skips the install
+IMAGE="${POR_BUILD_IMAGE:-debian:11}"
 PORT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-LLVM="${DOS_LLVM_VERSION:-20}"
+LLVM="${POR_LLVM_VERSION:-20}"
 
 if docker ps -a --format '{{.Names}}' | grep -qx "$NAME"; then
   docker start "$NAME" >/dev/null
   echo "[container] reusing $NAME"
 else
   docker run -d --name "$NAME" \
-    -v "$SRC":/src -v "$PORT":/port -w /src \
-    debian:11 sleep infinity >/dev/null
+    -v "$SRC":/src -v "$PORT":/port -v "$SHARED":"$SHARED":ro -w /src \
+    "$IMAGE" sleep infinity >/dev/null
   echo "[container] created $NAME"
 fi
 
