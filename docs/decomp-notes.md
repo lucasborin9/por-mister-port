@@ -97,3 +97,21 @@ otherwise follows DoS's. The tick, OS_IsAlarmAvailable and five C library functi
 ESRB online notice, loading overlays 0, 1, 5–9, 25–28 and 39 on the way. The emulated-driver run (`emur.sh`) holds
 60 fps under qemu at about 5 ms of CPU a frame. Its screenshots come out black, because the host's screenshot hook
 reads the software frame, which the GPU path doesn't fill. Pictures come from `swrun.sh`, the software renderer.
+
+## Touch (2026-12-23)
+- **What reads the touch panel:** the game calls the SDK's TP functions in two places.
+  - `func_02012524` in main samples it each frame (TP_RequestSamplingAsync, TP_WaitRawResult,
+    TP_GetCalibratedPoint) into the game state: the structure at `*0x020CA580`, offset 0x6244 (pressed flags, then
+    the point).
+  - ov003, the Nintendo WFC setup screens (online only), uses auto-sampling.
+- **What reads that state:** 21 functions use offsets 0x6244–0x625F: 14 in main, 4 in ov000 (the gameplay overlay,
+  loaded at start), 2 in ov025 and 1 in ov036. One helper in main (0x0205AC30) is called from ov025 (6), ov026 (5)
+  and ov036 (3), and one (0x02033830) 57 times from main. This is a count of uses, not proof that touch is optional.
+  The overlays aren't identified yet (DSVEdit's PoR constants map them).
+- **What is documented:** the main game doesn't need the stylus (RPGFan, GameSpot; Igarashi said touch use was
+  "toned down considerably"). Touch is optional: directing the summoned partner to a point, and the map and menus,
+  which buttons also work. **The bonus Sisters mode (Stella and Loretta) attacks by touching enemies, so it needs touch.**
+- **For the port:** no IPS like DoS's is needed for the main game. Touch is already handled by the host (as in DoS:
+  `NITROSDK_PC_AUTOPRESS` TOUCH@X/Y, and the presenter's touch input). The Sisters mode needs a pointer on the
+  MiSTer, such as the right stick as a cursor (a later milestone, optional). The first play-through checks that
+  nothing in the main game waits for a touch.
