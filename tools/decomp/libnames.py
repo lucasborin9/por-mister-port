@@ -29,8 +29,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import libsplit  # noqa: E402
 
 IO_LO, IO_HI = 0x04000000, 0x04FFFFFF
-LIB_START = 0x0204FD54
-ITCM_LIB_START = 0x01FFE0B0
+# Where the libraries start in main and in ITCM: DoS by default, another game through LIB_START and ITCM_LIB_START
+# in the environment (Portrait of Ruin: 0x0208A238, docs/decomp-notes.md)
+LIB_START = int(os.environ.get("LIB_START", "0x0204FD54"), 16)
+ITCM_LIB_START = int(os.environ.get("ITCM_LIB_START", "0x01FFE0B0"), 16)
 
 
 # ---- Sources, from clang's assembly --------------------------------------------------------------------------------

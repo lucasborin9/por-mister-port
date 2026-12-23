@@ -33,3 +33,40 @@ dsd warns only about calls inside ITCM that land on labels, which it makes exter
   DoS's 2.0-only patches don't apply either: the 6-argument backup requests, `WM_StartConnect` and the 0x7B8-byte
   `WM_ReadStatus`. Each is checked against 3.1 when it is used. CodeWarrior's 4-byte alignment of u64 still applies,
   because the compiler is the same.
+
+## Naming (2026-12-23, `tools/decomp/name_por.sh`)
+- **Where the libraries are.** `libsplit.py`'s first clean cut in main is at **0x0208A238**: 2,553 functions below it,
+  1,298 above. NitroSystem's list and heap functions start right above it (NNS_FndInitList at 0x0208A444). This is
+  libsplit's own result, and the DoS matches confirm it. The SDK block in ITCM starts at **0x01FFE0E0**: the DMA
+  functions, as in DoS. The libraries are 1,330 functions, against DoS's 999. The DoS-named code ends at about
+  0x020BE000. From there to the end of main (0x020F61C0) lies what DoS doesn't have: DWC, NitroWiFi, CPS/SSL and VX.
+- **Against DoS's names (`dosmatch.py`)**, blanked instructions as `libalign.py` normalizes them. 537 of DoS's 679
+  wanted functions are found: its 613 named library functions plus 66 functions its glue patches by address.
+  | Evidence | Functions |
+  |---|---|
+  | exact: identical instructions, unique in both games (including the 18 BIOS stubs) | 292 |
+  | exact by order: identical, several copies, only one between its neighbours' matches | 40 |
+  | near: ≥95% / 90–95% / 85–90% similar, in the window between matches | 41 / 45 / 26 |
+  | through calls: the k-th callee of a matched pair | 93 |
+  504 pass the callee check. The 33 that don't, and the near matches below 90%, aren't taken as fixed.
+- **Against pokediamond (NitroSDK 3.2) in link order (`libalign.py`)**, with those 504 checked matches and
+  `libnames_manual_por.txt` fixed (DC_FlushRange). **880 of the 1,330 library functions are named, 762 of them
+  checked.** Of the 490 library functions that game code references, 366 are named, 335 checked. The 744 checked names
+  that replace `func_` names went into `decomp/config`. dsd's `delink` and `lcf` still pass. pokediamond's SDK
+  is much closer to PoR's than DoS's is: it named most of the WM and CARD code that changed after 2.0.
+- **DoS's glue list:** the 118 game functions the DoS module patches.
+  - **109 are found in PoR** under the same name, or at the matched address for the 6 that DoS patches by address
+    (CARD_WaitBackupAsync's task, the 4 DMA starters in ITCM: 0x01FFE25C→0x01FFE294, 0x01FFE2BC→0x01FFE2F4,
+    0x01FFE2F4→0x01FFE32C, 0x01FFE368→0x01FFE3A0).
+  - **4 have SDK 3 replacements, all found:**
+    - WM_StartConnect is a macro for WM_StartConnectEx (0x020A8778).
+    - The two 2.0 backup requests became CARDi_RequestStreamCommand (0x020A654C).
+    - DoS's unnamed 0x0206B628 is CTRDG_Init (0x020B019C).
+  - **5 are left to check in M1**, all in CARD:
+    - CARD_LockBackup and CARD_UnlockBackup: not found.
+    - CARD_IsAvailable and CARD_WaitBackupAsync: DoS's match (86–87%) and pokediamond's names (CARDi_TryWaitAsync,
+      CARDi_WaitAsync) disagree at 0x020A5D98 and 0x020A5DB4. In SDK 3, CARD_WaitBackupAsync wraps CARDi_WaitAsync.
+    - CARDi_ReadRom: named but unchecked, at 0x020A68D8.
+  - All 4 veneered functions are found: OS_EnableIrqMask, OS_IrqDummy, OS_SetIrqFunction and OS_WakeupThread.
+    The 3 veneered variables (OS_IRQTable, OSi_IrqThreadQueue, OSi_ThreadInfo) are found from the functions that use
+    them when the module is built.

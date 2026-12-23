@@ -1,0 +1,3 @@
+# Portrait of Ruin library names set by hand: "address name # evidence". tools/decomp/name_por.sh adds these to the
+# names dosmatch.py found (and passed its check), and libalign.py takes all of them as fixed.
+0x0209c868 DC_FlushRange   # 88% like DoS's DC_FlushRange; lies between DC_StoreRange (0x0209c84c, exact) and DC_WaitWriteBufferEmpty (0x0209c88c), OS_cache.c's order
