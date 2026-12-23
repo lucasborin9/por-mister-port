@@ -24,6 +24,7 @@
 #define JUMP_PAGE 0x01ff0000u
 #define JUMP_PAGE_SIZE 0x2000u // the rest of the page is the host's (port/nsp_mister/gx_ports.c)
 #define JUMP_SLOT 8u
+static unsigned int sNextSlot = JUMP_PAGE; // the jump page's first free slot, after the patches'
 
 static void Copy(void *dest, const void *src, unsigned int size) {
     unsigned char *d = dest;
@@ -236,7 +237,63 @@ static void Patch(void) {
         }
         slot += JUMP_SLOT;
     }
+    sNextSlot = slot;
     por_clear_code_cache(JUMP_PAGE, slot);
+}
+
+// The streaming thread's pacing (func_020614F0, the loop over its 32 jobs, at the lowest priority). It reads card
+// data while VCOUNT is before line 183, or from 225 on, and between them marks the job deferred and goes round again
+// at once: on the DS a spin through vblank that the interrupts and the other threads cut into. Here game code that
+// spins is stopped only after about 5 ms (host/preempt.c), and the fixed clock then goes on only to the next event,
+// which in a voiced scene is soon: the spin took a large part of each frame and the game ran at half speed. The loop's
+// VCOUNT read is now a call: in the window it waits for line 225 as the DS's time would pass, taking the interrupts
+// as OS_Halt does, and gives the line then
+#define LOADER_VCOUNT_READ 0x020617FCu // ldrh r2, [r1] with r1 = 0x04000006
+#define LINE_NS 63556ull               // 2,130 cycles of the 33.51 MHz bus
+#define REG_VCOUNT (*(volatile unsigned short *)(PcAddress)0x04000006u)
+
+void pc_os_dispatch_irqs(void); // the SDK layer's (sdk/nitro/os/os_interrupt.c)
+
+unsigned int por_loader_vcount(void) {
+    pc_host->hw_update();
+    unsigned int line = REG_VCOUNT;
+    for (int guard = 0; line >= 183u && line <= 224u && guard < 64; guard++) {
+        pc_host->hw_wait(pc_host->time_ns() + (225u - line) * LINE_NS);
+        pc_os_dispatch_irqs();
+        pc_host->hw_update();
+        line = REG_VCOUNT;
+    }
+    return line;
+}
+
+// The loop's registers but r2 kept around the call, r2 the line. ARM, entered with BL from the game's ARM code
+void por_loader_vcount_veneer(void);
+__asm__(".text\n"
+        ".arm\n"
+        ".align 2\n"
+        ".globl por_loader_vcount_veneer\n"
+        ".type por_loader_vcount_veneer, %function\n"
+        "por_loader_vcount_veneer:\n"
+        "    push {r0, r1, r3, r12, lr}\n"
+        "    sub sp, sp, #4\n"
+        "    bl por_loader_vcount\n"
+        "    mov r2, r0\n"
+        "    add sp, sp, #4\n"
+        "    pop {r0, r1, r3, r12, pc}\n"
+        ".size por_loader_vcount_veneer, .-por_loader_vcount_veneer\n");
+
+static void PatchLoader(void) {
+    volatile unsigned int *read = (volatile unsigned int *)(PcAddress)LOADER_VCOUNT_READ;
+    if (*read != 0xE1D120B0u || sNextSlot + JUMP_SLOT > JUMP_PAGE + JUMP_PAGE_SIZE) {
+        pc_host->log("por: the streaming loop isn't as expected, so it spins through vblank");
+        return;
+    }
+    volatile unsigned int *w = (volatile unsigned int *)(PcAddress)sNextSlot;
+    w[0] = 0xe51ff004u; // ldr pc, [pc, #-4]
+    w[1] = (unsigned int)(PcAddress)por_loader_vcount_veneer;
+    *read = Bl(LOADER_VCOUNT_READ, sNextSlot);
+    por_clear_code_cache(sNextSlot, sNextSlot + JUMP_SLOT);
+    sNextSlot += JUMP_SLOT;
 }
 
 void NitroMain(void) {
@@ -247,6 +304,7 @@ void NitroMain(void) {
     por_redirect_gx_ports(0x01ff8000u, 0x02000000u);
     por_redirect_gx_ports(Read32(0x28), Read32(0x28) + Read32(0x2c));
     Patch();
+    PatchLoader();
     por_clear_code_cache(0x01ff8000u, 0x02000000u);
     por_clear_code_cache(0x02000000u, 0x02400000u);
     pc_host->log("por: game code loaded and patched, starting it");

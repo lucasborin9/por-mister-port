@@ -2,7 +2,7 @@
 # Portrait of Ruin on NitroSDK-PC's host on the MiSTer, drawn by the GPU.
 #   sh /media/fat/por-native/run_por.sh [seconds, default 180]
 #   sh /media/fat/por-native/run_por.sh measure  plays by itself into the castle grounds (~5 min) and notes where the time goes
-#                                                 from the castle grounds on; leave the controller alone. It starts
+#                                                 from the forest dialogue on (PROFILE_FROM=<frame> to choose); leave the controller alone. It starts
 #                                                 without a save and never touches yours
 #   sh /media/fat/por-native/run_por.sh replay por-<time> [from] [to]  plays a run of yours (here or in logs/) again from its .inputs and
 #                                                 .sav up to frame <to> (default 15000, ~5 min; 60 frames a second) and
@@ -121,7 +121,7 @@ if [ "$SECS" = measure ]; then
   PROFILE="$HERE/lib/libpcprof.so"
   LINES_SHOWN=50 run "into the castle grounds, fixed clock" 420 NITROSDK_PC_FIXED_TIME=12:00 NITROSDK_PC_EXIT_FRAME=17600 \
     XDG_CONFIG_HOME="$WORK" XDG_STATE_HOME="$WORK" NITROSDK_PC_AUTOPRESS="$PRESSES" \
-    DOS_PROFILE_FROM=13200 PCPROF_OUT="$WORK/profile"
+    DOS_PROFILE_FROM="${PROFILE_FROM:-6500}" PCPROF_OUT="$WORK/profile"
   [ -f "$WORK/profile" ] && cp "$WORK/profile" "$HERE/${NAME%.log}.profile"
 elif [ "$SECS" = replay ]; then
   RUN="$HERE/$(basename "${2:-none}")"

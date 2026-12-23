@@ -170,3 +170,16 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   START on the emblem screen goes on with the emblem as it is, blank or drawn. Nothing changes in the ROM file.
   Found by a RAM diff before and after a stroke (`NITROSDK_PC_RAM_DUMP`, the host's test option), which gave the emblem
   bitmap, and the functions that read the touch point at `+0x6244`.
+
+## First MiSTer runs (2026-12-23, `run_por.sh measure`)
+- Logos and title at 60 fps (13 ms of CPU a frame). The forest dialogue (frames 6,000–13,400) at **31–33 fps**, 36 ms a
+  frame, the sound gapping. Play from frame 14,000 at 57–58 fps, 22 ms a frame. Drawing is a small part (2D 1, 3D 3).
+- **The streaming thread's VCOUNT spin:** with work queued (the scene's voices) the thread runs without sleeping, and
+  between lines 183 and 224 it spins (see "M1"). Each spin held the CPU until the host stopped it, about 5 ms, and on
+  the fixed clock the stop goes on only to the next event, so a voiced scene spun several times a frame. The loop's
+  VCOUNT read (0x020617FC) is now a BL, through a jump-page slot, to `por_loader_vcount` (`por_boot.c`), which in that
+  window waits for line 225 on the host's clock, taking the interrupts as OS_Halt does. On the PC the loop left the
+  profile (the game's share 19% to 10%) and the dialogue went from 51–54 to 56–58 fps under qemu.
+- Left in the PC profile of the dialogue: the host's 3D geometry (Execute, 10%) and its clock and display upkeep
+  (ClockAt, pc_lcd_update, HwUpdate, TimeNs, 22% together), then the 3D port stubs. The measure run now profiles from
+  frame 6,500 (`PROFILE_FROM`), so the next MiSTer run shows where the dialogue's time goes on the A9.
