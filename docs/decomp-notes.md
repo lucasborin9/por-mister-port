@@ -111,7 +111,8 @@ reads the software frame, which the GPU path doesn't fill. Pictures come from `s
 - **What is documented:** the main game doesn't need the stylus (RPGFan, GameSpot; Igarashi said touch use was
   "toned down considerably"). Touch is optional: directing the summoned partner to a point, and the map and menus,
   which buttons also work. **The bonus Sisters mode (Stella and Loretta) attacks by touching enemies, so it needs touch.**
-- **For the port:** no IPS like DoS's is needed for the main game. Touch is already handled by the host (as in DoS:
-  `NITROSDK_PC_AUTOPRESS` TOUCH@X/Y, and the presenter's touch input). The Sisters mode needs a pointer on the
-  MiSTer, such as the right stick as a cursor (a later milestone, optional). The first play-through checks that
+- **For the port:** no IPS like DoS's is needed for the main game. The host can touch: `NITROSDK_PC_AUTOPRESS` TOUCH@X/Y in
+  tests, and a right-stick cursor. DoS's presenter took the right stick for borders and display styles, because DoS was
+  patched not to need touch. The Sisters mode needs that cursor back on the MiSTer, behind a toggle (a later
+  milestone, optional). The first play-through checks that
   nothing in the main game waits for a touch.
