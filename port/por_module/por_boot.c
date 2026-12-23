@@ -296,6 +296,53 @@ static void PatchLoader(void) {
     sNextSlot += JUMP_SLOT;
 }
 
+// The streaming thread's main loop (func_02061C9C) calls func_0206149C, its pass over the card jobs and the voice
+// streams, and goes round again at once while the pass says there is work; it sleeps only when none is left. While a
+// voice plays there always is, so the thread never sleeps: on the DS it uses the time the other threads leave, a few
+// microseconds a pass. Here a pass costs real time while the fixed clock moves 30 ns for each host call in it, so a
+// voiced scene made some 4,200 passes a frame (each locking mutexes and waking threads) and ran at 35 fps on the
+// MiSTer. After a pass with work, the thread now waits a line of the DS's time, taking the interrupts
+#define STREAM_PASS_CALL 0x02061CCCu // bl func_0206149C
+#define STREAM_PASS 0x0206149Cu
+
+void por_stream_pace(void) {
+    pc_host->hw_wait(pc_host->time_ns() + LINE_NS);
+    pc_os_dispatch_irqs();
+}
+
+// Called with BL from the loop in place of its BL to the pass, which it makes; the pass's result kept in r0
+void por_stream_pass_veneer(void);
+__asm__(".text\n"
+        ".arm\n"
+        ".align 2\n"
+        ".globl por_stream_pass_veneer\n"
+        ".type por_stream_pass_veneer, %function\n"
+        "por_stream_pass_veneer:\n"
+        "    push {r4, lr}\n"
+        "    movw r12, #0x149c\n"
+        "    movt r12, #0x0206\n"
+        "    blx r12\n"
+        "    mov r4, r0\n"
+        "    cmp r0, #0\n"
+        "    blne por_stream_pace\n"
+        "    mov r0, r4\n"
+        "    pop {r4, pc}\n"
+        ".size por_stream_pass_veneer, .-por_stream_pass_veneer\n");
+
+static void PatchStreamPace(void) {
+    volatile unsigned int *call = (volatile unsigned int *)(PcAddress)STREAM_PASS_CALL;
+    if (*call != Bl(STREAM_PASS_CALL, STREAM_PASS) || sNextSlot + JUMP_SLOT > JUMP_PAGE + JUMP_PAGE_SIZE) {
+        pc_host->log("por: the streaming thread's loop isn't as expected, so it runs unpaced");
+        return;
+    }
+    volatile unsigned int *w = (volatile unsigned int *)(PcAddress)sNextSlot;
+    w[0] = 0xe51ff004u; // ldr pc, [pc, #-4]
+    w[1] = (unsigned int)(PcAddress)por_stream_pass_veneer;
+    *call = Bl(STREAM_PASS_CALL, sNextSlot);
+    por_clear_code_cache(sNextSlot, sNextSlot + JUMP_SLOT);
+    sNextSlot += JUMP_SLOT;
+}
+
 void NitroMain(void) {
     if (!Load()) {
         return;
@@ -305,6 +352,7 @@ void NitroMain(void) {
     por_redirect_gx_ports(Read32(0x28), Read32(0x28) + Read32(0x2c));
     Patch();
     PatchLoader();
+    PatchStreamPace();
     por_clear_code_cache(0x01ff8000u, 0x02000000u);
     por_clear_code_cache(0x02000000u, 0x02400000u);
     pc_host->log("por: game code loaded and patched, starting it");

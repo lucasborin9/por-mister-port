@@ -183,3 +183,13 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
 - Left in the PC profile of the dialogue: the host's 3D geometry (Execute, 10%) and its clock and display upkeep
   (ClockAt, pc_lcd_update, HwUpdate, TimeNs, 22% together), then the 3D port stubs. The measure run now profiles from
   frame 6,500 (`PROFILE_FROM`), so the next MiSTer run shows where the dialogue's time goes on the A9.
+- **Second MiSTer run:** the dialogue unchanged (35 fps, 33 ms a frame) though the VCOUNT spin had gone. The A9
+  profile: the game 9%, the host's clock and display upkeep and the ARM7 ticks most of the rest, all reached through
+  the SDK layer's interrupt dispatch. Counting dispatches by thread (with the fixed clock the PC's counts are the
+  MiSTer's): thread 2, the streaming thread, made some 8,400 a frame in the dialogue against 270 each for the main
+  threads. Its loop (func_02061C9C) goes round at once while its pass (func_0206149C) says there is work, which while
+  a voice plays is always (the voice stream, func_0206370C, locking mutexes and waking threads each pass). The loop's
+  call to the pass now goes through `por_stream_pass_veneer` (`por_boot.c`): after a pass with work the thread waits a
+  line of the DS's time and takes the interrupts. Its dispatches fell 60-fold, the sound of frames 0–9,000 is
+  bit-identical, and the dialogue under the emulated driver went from 56–58 to 60 fps (16 ms a frame under qemu). Left
+  in that profile: the host's 3D geometry (Execute 24%, the GX port 15%).
