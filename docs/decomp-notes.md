@@ -116,3 +116,13 @@ reads the software frame, which the GPU path doesn't fill. Pictures come from `s
   patched not to need touch. The Sisters mode needs that cursor back on the MiSTer, behind a toggle (a later
   milestone, optional). The first play-through checks that
   nothing in the main game waits for a touch.
+
+### First session's last run (`swrun.sh`, 2,332 frames)
+After the ESRB notice the game says **"Save data is corrupted. Data has been deleted."** about the save it wrote at
+start in the same run. Then, after the A press, it slows to a crawl while its background worker thread
+(0x02061C9C, which polls a job list) runs. This is the open fault, and M1 starts here. What is known:
+- The game's own backup calls (0x02011998 read, 0x020118F4 write) pass the request numbers the layer expects: 6
+  READ_BACKUP in receive mode; 8 PROGRAM_BACKUP with verify, 10 retries. The argument order (offset and memory) is right.
+- The writes reach the host's file: 64 KiB, data in every 256-byte block.
+- Not checked yet: the chip size the layer derives from the game's CARD_IdentifyBackup type (SDK 3.1's encoding
+  against 4.2's), and the game's integrity check (GetCRC16 goes to the layer's SVC_GetCRC16).
