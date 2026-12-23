@@ -162,3 +162,11 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   title, a new game (name "0", emblem, OK), the 1944 prologue and the forest dialogue, and into play: Jonathan walks
   into the castle grounds, the top-screen map fills in, X switches to Charlotte. The packaged build holds 60 fps
   under the emulated driver on the PC, with 53–56 in two cutscene stretches. Saving in a save room isn't tested yet.
+- **No stylus needed for the emblem (DoS's IPS did the same for its name entry):** `port/por_module/por_boot.c`
+  patches overlay 25 each time it loads, after checking its words. EDIT EMBLEM is `func_ov025_022dae74`. Its OK
+  (touch button 15) needs `func_ov025_022dc138` (any of the emblem's 128 bytes set) to pass, and its state 3 reads only
+  B from the pad (`func_02058c20`: B or the back icon, from the buttons pressed this frame at `[0x020CA580]`+0x621E).
+  The blank check now always passes, and its 13 freed words check B (result 2, back) or START (result 1, as OK).
+  START on the emblem screen goes on with the emblem as it is, blank or drawn. Nothing changes in the ROM file.
+  Found by a RAM diff before and after a stroke (`NITROSDK_PC_RAM_DUMP`, the host's test option), which gave the emblem
+  bitmap, and the functions that read the touch point at `+0x6244`.

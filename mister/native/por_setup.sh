@@ -74,4 +74,4 @@ printf '<mistergamedescription>\n  <rbf>%s</rbf>\n  <setname>%s</setname>\n</mis
 "$DAEMON"
 echo "Done: start the game from MiSTer's menu, $(basename "$MENU_DIR" | sed 's/^_//') > $SHORTCUT."
 echo "Map the controller there the first time (A to R3), and Stick 2 in the main menu for the right stick."
-echo "Touch: hold L2, move the cursor with the right stick, press R2 to touch (a new game's emblem needs it)."
+echo "On a new game's emblem screen, START goes on without drawing. Touch: hold L2, move with the right stick, R2 touches."

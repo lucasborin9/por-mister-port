@@ -11,7 +11,7 @@
 # save is the .sav file next to it.
 # The game's screen is shown at 2x (every DS pixel the same size), the other one small in the corner: L3 hides it, R3
 # swaps the two, R2 held shows the other screen until let go, L2 held is the touch screen (right stick the cursor, R2
-# touches; a new game needs it for its emblem: draw a stroke, then OK). Select, L and R stay the game's. The right
+# touches: to draw a new game's emblem, which START skips, and in the Sisters mode). Select, L and R stay the game's. The right
 # stick pushed right or left shows the next border or the one before (the PNGs in borders/ here, and none), up or down
 # fills the screen or goes back to 2x; the last one chosen stays for the next start.
 # DOS_SCREENS=pip|stacked|side|top|bottom picks the layout, DOS_SCALE=fill fills the screen (2.5x, uneven pixels) and
@@ -110,11 +110,10 @@ if [ "$SECS" = measure ]; then
   { uname -a; ls -la "$HERE"; } >> "$LOG" 2>&1
   ln -s "$ROM" "$WORK/measure.nds"
   ROM="$WORK/measure.nds"
-  # PoR: the title, a new game on file 1 named "0", an emblem of one stroke and OK (touch), the prologue's text
+  # PoR: the title, a new game on file 1 named "0", the emblem left blank (START), the prologue's text
   # with A, then right through the forest into the castle grounds
   PRESSES="1800:START,2100:A,2400:A,2700:A,3000:A,3300:A,3450:START,3550:A"
-  F=0; while [ $F -le 20 ]; do PRESSES="$PRESSES,$((3700 + F)):TOUCH@$((110 + F))/$((60 + F))*1"; F=$((F + 1)); done
-  PRESSES="$PRESSES,3800:TOUCH@128/131*10"
+  PRESSES="$PRESSES,3700:START"
   F=4000; while [ $F -le 13000 ]; do PRESSES="$PRESSES,$F:A"; F=$((F + 60)); done
   PRESSES="$PRESSES,13200:RIGHT*300,13600:RIGHT*300,14000:RIGHT*400,14500:RIGHT*300,15000:RIGHT*600"
   F=15700; while [ $F -le 16300 ]; do PRESSES="$PRESSES,$F:A"; F=$((F + 120)); done

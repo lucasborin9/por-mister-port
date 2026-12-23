@@ -96,6 +96,62 @@ static void ReadOverlayTable(void) {
     }
 }
 
+// An ARM BL at from to to
+static unsigned int Bl(unsigned int from, unsigned int to) {
+    return 0xEB000000u | (((to - (from + 8u)) >> 2) & 0x00FFFFFFu);
+}
+
+// No stylus needed for a new game's emblem (overlay 25, EDIT EMBLEM). The screen's OK, touch button 15, goes on only
+// when the emblem isn't blank (func_ov025_022dc138, any of its 128 bytes set), and in its state 3 only B is read from
+// the pad (func_02058c20, which gives result 2: back). Here the blank check always passes, and its 13 words that are
+// then free hold a check of B or START: B gives result 2 as before, START result 1, as OK does, in r3, which the state
+// takes in place of its constant 2. So START on EDIT EMBLEM takes the emblem as it is, blank or drawn
+#define EMBLEM_BLANK_CHECK 0x022DC138u
+#define EMBLEM_KEYS (EMBLEM_BLANK_CHECK + 8u)
+#define EMBLEM_STATE3_CALL 0x022DB0D0u
+#define EMBLEM_STATE3_RESULT 0x022DB0E8u
+#define GAME_CANCEL_PRESSED 0x02058C20u
+#define GAME_INPUT_POINTER 0x020CA580u
+
+static void PatchEmblem(void) {
+    volatile unsigned int *check = (volatile unsigned int *)(PcAddress)EMBLEM_BLANK_CHECK;
+    volatile unsigned int *call = (volatile unsigned int *)(PcAddress)EMBLEM_STATE3_CALL;
+    volatile unsigned int *result = (volatile unsigned int *)(PcAddress)EMBLEM_STATE3_RESULT;
+    // push {lr} (stmdb); sub sp, sp, #4 / bl func_02058c20 / mov r0, #2
+    if (check[0] != 0xE92D4000u || check[1] != 0xE24DD004u || *call != Bl(EMBLEM_STATE3_CALL, GAME_CANCEL_PRESSED) ||
+        *result != 0xE3A00002u) {
+        char line[160];
+        snprintf(line, sizeof line,
+                 "por: overlay 25 isn't as expected (%08x %08x %08x %08x), so the emblem screen still needs the stylus",
+                 check[0], check[1], *call, *result);
+        pc_host->log(line);
+        return;
+    }
+    static const unsigned int keys[] = {
+        0xE52DE004u, // push {lr}
+        0,           // bl func_02058c20 (B, or the screen's back icon)
+        0xE3500000u, // cmp r0, #0
+        0x13A03002u, // movne r3, #2
+        0x149DF004u, // popne {pc}
+        0xE59F0014u, // ldr r0, [pc, #0x14] (the input's pointer, below)
+        0xE5900000u, // ldr r0, [r0]
+        0xE2800C62u, // add r0, r0, #0x6200
+        0xE1D001BEu, // ldrh r0, [r0, #0x1e] (buttons pressed this frame)
+        0xE2100008u, // ands r0, r0, #8 (START)
+        0x13A03001u, // movne r3, #1
+        0xE49DF004u, // pop {pc}
+        GAME_INPUT_POINTER,
+    };
+    check[0] = 0xE3A00001u; // mov r0, #1
+    check[1] = 0xE12FFF1Eu; // bx lr
+    volatile unsigned int *at = (volatile unsigned int *)(PcAddress)EMBLEM_KEYS;
+    for (unsigned int i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+        at[i] = i == 1 ? Bl(EMBLEM_KEYS + 4u, GAME_CANCEL_PRESSED) : keys[i];
+    }
+    *call = Bl(EMBLEM_STATE3_CALL, EMBLEM_KEYS);
+    *result = 0xE1A00003u; // mov r0, r3
+}
+
 int por_is_overlay(unsigned int start, unsigned int size) {
     for (unsigned int i = 0; i < sOverlayCount; i++) {
         if (sOverlays[i].start == start && sOverlays[i].size == size) {
@@ -103,6 +159,9 @@ int por_is_overlay(unsigned int start, unsigned int size) {
             char line[64];
             snprintf(line, sizeof line, "por: overlay %u loaded", i);
             pc_host->log(line);
+            if (i == 25u && start <= EMBLEM_STATE3_CALL && EMBLEM_BLANK_CHECK + 0x3Cu <= start + size) {
+                PatchEmblem();
+            }
             return 1;
         }
     }

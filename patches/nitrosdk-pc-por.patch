@@ -1110,10 +1110,18 @@ index 127c985..02d2ceb 100644
  
  uint16_t pc_input_keyinput(void) {
 diff --git a/host/lcd.c b/host/lcd.c
-index 320187e..d7ebec0 100644
+index 320187e..21aabcd 100644
 --- a/host/lcd.c
 +++ b/host/lcd.c
-@@ -49,6 +49,7 @@
+@@ -14,6 +14,7 @@
+ #include "video.h"
+ 
+ #include <SDL3/SDL.h>
++#include <stdio.h>
+ #include <stdlib.h>
+ 
+ #define REG_DISPSTAT ((volatile uint16_t *)0x04000004)
+@@ -49,6 +50,7 @@
  // How far the DS's clock may run ahead of real time before the host sleeps. The game waits for the next line many
  // times a frame, and a sleep for each would cost more than the waiting saves
  #define PACE_LEAD_NS 1000000
@@ -1121,7 +1129,7 @@ index 320187e..d7ebec0 100644
  // The DS's frame rate, about 59.83 a second
  #define DS_FRAME_HZ ((double)BUS_HZ / (CYCLES_PER_LINE * LINES_PER_FRAME))
  // Pacing by the display: how far from a whole number of DS frames a refresh rate may be, and the most refreshes a frame
-@@ -147,39 +148,85 @@ bool pc_lcd_fixed_time(void) {
+@@ -147,39 +149,85 @@ bool pc_lcd_fixed_time(void) {
  
  // The conversions go through whole seconds, which keeps their products in 64 bits however long the program runs. The
  // clock is read many times between its steps, and its steps are small, so the last conversion is kept with what its
@@ -1232,7 +1240,7 @@ index 320187e..d7ebec0 100644
  }
  
  uint64_t pc_lcd_cycle(void) {
-@@ -187,9 +234,55 @@ uint64_t pc_lcd_cycle(void) {
+@@ -187,9 +235,55 @@ uint64_t pc_lcd_cycle(void) {
  }
  
  static uint64_t LineStartNs(uint64_t line) {
@@ -1289,7 +1297,24 @@ index 320187e..d7ebec0 100644
  }
  
  // For debugging: with NITROSDK_PC_SCREENSHOTS naming a directory, the screens are saved there once a second, or every
-@@ -280,6 +373,13 @@ static void UpdatePacing(void) {
+@@ -203,6 +297,16 @@ static void SaveScreenshot(void) {
+ 
+     if (directory != NULL && interval > 0 && sFramesDone % (uint64_t)interval == 0) {
+         SDL_snprintf(path, sizeof(path), "%s/frame%05llu.bmp", directory, (unsigned long long)sFramesDone);
++        // por-mister, for tests: with NITROSDK_PC_RAM_DUMP set, main RAM beside each screenshot (frameNNNNN.ram)
++        if (SDL_getenv("NITROSDK_PC_RAM_DUMP") != NULL) {
++            char ram[512];
++            SDL_snprintf(ram, sizeof(ram), "%s/frame%05llu.ram", directory, (unsigned long long)sFramesDone);
++            FILE *file = fopen(ram, "wb");
++            if (file != NULL) {
++                fwrite((const void *)(uintptr_t)0x02000000, 1, 0x400000, file);
++                fclose(file);
++            }
++        }
+         if (size != NULL && SDL_strcmp(size, "ds") == 0) {
+             pc_video_save_ds(path);
+         } else {
+@@ -280,6 +384,13 @@ static void UpdatePacing(void) {
          }
      }
      sRefreshes = refreshes;
@@ -1303,7 +1328,7 @@ index 320187e..d7ebec0 100644
      SetRate(sSpeed, scale);
  }
  
-@@ -324,6 +424,13 @@ void pc_lcd_init(void) {
+@@ -324,6 +435,13 @@ void pc_lcd_init(void) {
      OpenPaceLog();
  }
  
@@ -1317,7 +1342,7 @@ index 320187e..d7ebec0 100644
  // The start of vblank: the frame is shown, and the host's work for it done. Returns the interrupts it requests
  static uint32_t StartVblank(void) {
      *VBLANK_COUNT += 1;
-@@ -369,6 +476,9 @@ static uint32_t StartLine(uint64_t absolute) {
+@@ -369,6 +487,9 @@ static uint32_t StartLine(uint64_t absolute) {
          // The 3D frame the last vblank began is shown from this frame on
          pc_gpu3d_finish();
          pc_gpu2d_frame_start();
@@ -1327,7 +1352,7 @@ index 320187e..d7ebec0 100644
      }
      if (line >= DISPLAY_DMA_FIRST_LINE && line <= DISPLAY_DMA_LAST_LINE) {
          pc_dma_start(PC_DMA_DISPLAY_START);
-@@ -378,10 +488,18 @@ static uint32_t StartLine(uint64_t absolute) {
+@@ -378,10 +499,18 @@ static uint32_t StartLine(uint64_t absolute) {
      if (line < VISIBLE_LINES) {
          pc_gpu2d_display_fifo_line_start();
          pc_dma_display_fifo_line();
@@ -1347,7 +1372,7 @@ index 320187e..d7ebec0 100644
      }
      if (line == VISIBLE_LINES) {
          pc_dma_stop(PC_DMA_MAIN_MEMORY_DISPLAY);
-@@ -432,13 +550,13 @@ void pc_lcd_update(void) {
+@@ -432,13 +561,13 @@ void pc_lcd_update(void) {
      pc_dma_run_pending();
      *REG_IF |= pc_timer_update(pc_lcd_cycle());
      StartLines();
@@ -1365,7 +1390,7 @@ index 320187e..d7ebec0 100644
          line = (uint32_t)SDL_min((uint64_t)LINES_PER_FRAME - 1, VISIBLE_LINES + sinceWork);
      }
      *REG_VCOUNT = (uint16_t)line;
-@@ -467,7 +585,28 @@ static uint64_t NextEventNs(uint64_t deadline, uint64_t now) {
+@@ -467,7 +596,28 @@ static uint64_t NextEventNs(uint64_t deadline, uint64_t now) {
  
  // Sleeps until real time has caught up with the fixed clock, once it is ahead by more than PACE_LEAD_NS
  static void Pace(void) {
