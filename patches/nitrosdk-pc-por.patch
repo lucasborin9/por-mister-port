@@ -1436,7 +1436,7 @@ index 406f6a4..8162b51 100644
          SDL_LogError(SDL_LOG_CATEGORY_SYSTEM, "Mapping %s at %p failed: %s", name, want, strerror(errno));
          return false;
 diff --git a/host/preempt.c b/host/preempt.c
-index 7c7d4d9..0505c48 100644
+index 7c7d4d9..fd6912e 100644
 --- a/host/preempt.c
 +++ b/host/preempt.c
 @@ -8,7 +8,7 @@
@@ -1448,11 +1448,26 @@ index 7c7d4d9..0505c48 100644
  
  #include <dlfcn.h>
  #include <link.h>
-@@ -45,7 +45,10 @@ static void (*sInterrupt)(void);
+@@ -45,7 +45,25 @@ static void (*sInterrupt)(void);
  // its runs may then differ
  #define SPIN_SNAPSHOTS 32
  #define SPIN_GIVE_UP 500
 -#if defined(__i386__)
++// por-mister: on ARM the game's own code is stopped much sooner (NITROSDK_PC_SPIN_GIVE_UP, default 2 signals, about 5 ms):
++// PoR's streaming thread waits for the next frame in a loop whose registers never come back the same, and 500 signals
++// held each such wait for 2 s. A stop there only makes a replay differ where game code ran 4 ms without the host
++static int SpinGiveUp(void) {
++    static int giveUp;
++    if (giveUp == 0) {
++        const char *value = SDL_getenv("NITROSDK_PC_SPIN_GIVE_UP");
++#if defined(__arm__)
++        giveUp = value != NULL && SDL_atoi(value) > 0 ? SDL_atoi(value) : 2;
++#else
++        giveUp = value != NULL && SDL_atoi(value) > 0 ? SDL_atoi(value) : SPIN_GIVE_UP;
++#endif
++    }
++    return giveUp;
++}
 +#if defined(__arm__)
 +// por-mister: on ARM the registers are sigcontext's arm_r0 to arm_cpsr, in that order (r0-r12, sp, lr, pc, cpsr)
 +static const int kSpinRegs[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
@@ -1460,7 +1475,7 @@ index 7c7d4d9..0505c48 100644
  static const int kSpinRegs[] = {REG_EDI, REG_ESI, REG_EBP, REG_ESP, REG_EBX, REG_EDX, REG_ECX, REG_EAX, REG_EIP, REG_EFL};
  #else
  static const int kSpinRegs[] = {REG_R8,  REG_R9,  REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15, REG_RDI,
-@@ -80,7 +83,32 @@ static volatile uintptr_t sGaveUpAt;
+@@ -80,7 +98,32 @@ static volatile uintptr_t sGaveUpAt;
  // leaves the 128 bytes below the stopped code's stack pointer alone, as the ABI lets code keep data there, and the
  // return steps back over them
  void pc_preempt_trampoline(void);
@@ -1494,7 +1509,18 @@ index 7c7d4d9..0505c48 100644
  #define REG_IP REG_EIP
  #define REG_SP REG_ESP
  #define RED_ZONE 0
-@@ -169,7 +197,13 @@ void pc_preempt_run(void) {
+@@ -154,7 +197,9 @@ __asm__(".text\n"
+ 
+ void pc_preempt_run(void) {
+     static uintptr_t logged;
+-    if (sGaveUpAt != 0 && sGaveUpAt != logged) {
++    static int logs;
++    if (sGaveUpAt != 0 && sGaveUpAt != logged && logs < 20) {
++        logs++;
+         logged = sGaveUpAt;
+         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                     "Game code at %p waited without coming back to the same registers, so the fixed clock moved on "
+@@ -169,7 +214,13 @@ void pc_preempt_run(void) {
  }
  
  static bool InGameCode(uintptr_t ip) {
@@ -1508,7 +1534,16 @@ index 7c7d4d9..0505c48 100644
  }
  
  // A digest of size bytes from address, in four lanes so that it runs at the memory's speed
-@@ -281,18 +315,37 @@ static bool Spinning(const greg_t *regs) {
+@@ -242,7 +293,7 @@ static bool Spinning(const greg_t *regs) {
+         sProbes = 0;
+         sFinds = 0;
+     }
+-    if (++sProbes >= SPIN_GIVE_UP) {
++    if (++sProbes >= SpinGiveUp()) {
+         sGaveUpAt = (uintptr_t)regs[REG_IP];
+         return true;
+     }
+@@ -281,18 +332,37 @@ static bool Spinning(const greg_t *regs) {
  static void OnSignal(int signal, siginfo_t *info, void *context) {
      (void)signal;
      (void)info;
@@ -1546,6 +1581,14 @@ index 7c7d4d9..0505c48 100644
  }
  
  static int Watch(void *unused) {
+@@ -363,6 +433,7 @@ bool pc_preempt_init(const void *moduleCode, void (*interrupt)(void), const void
+         return false;
+     }
+     sInterrupt = interrupt;
++    SpinGiveUp();
+     sSdkBegin = (uintptr_t)sdkBegin;
+     sSdkEnd = (uintptr_t)sdkEnd;
+     sGameThread = pthread_self();
 diff --git a/host/rom.c b/host/rom.c
 index 4a0ae21..fa6f273 100644
 --- a/host/rom.c
@@ -1924,7 +1967,7 @@ index b219fdf..d3a0935 100644
  void pc_timer_reset(void);
  
 diff --git a/host/video.c b/host/video.c
-index 0ffe018..55292d4 100644
+index 0ffe018..61bcae3 100644
 --- a/host/video.c
 +++ b/host/video.c
 @@ -60,6 +60,12 @@ static SDL_GPUGraphicsPipeline *sMenuPipeline;
@@ -1955,7 +1998,22 @@ index 0ffe018..55292d4 100644
      pc_layout_init(!pc_video_headless());
      if (pc_video_headless()) {
          if (WantsGpu() && InitHeadlessGpu()) {
-@@ -871,6 +885,12 @@ static int64_t PresentGpu(void) {
+@@ -519,6 +533,14 @@ void pc_video_cursor(bool shown, float x, float y, bool touching) {
+     sCursorTouching = touching;
+ }
+ 
++// por-mister: the touch cursor for the MiSTer's presenter, which draws it itself (port/mister/mister_present.c)
++bool pc_video_cursor_state(float *x, float *y, bool *touching) {
++    *x = sCursorX;
++    *y = sCursorY;
++    *touching = sCursorTouching;
++    return sCursorShown;
++}
++
+ // The colors the touch cursor and the focus frame are drawn with, one pixel each of a small texture, in R8G8B8A8
+ static const uint32_t sColors[] = {0xff000000, 0xffffffff, 0xff1e8cff};
+ enum { COLOR_OUTLINE, COLOR_REST, COLOR_TOUCH };
+@@ -871,6 +893,12 @@ static int64_t PresentGpu(void) {
  }
  
  int64_t pc_video_present(void) {

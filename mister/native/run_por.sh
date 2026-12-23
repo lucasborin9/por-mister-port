@@ -1,23 +1,24 @@
 #!/bin/sh
-# Dawn of Sorrow on NitroSDK-PC's host on the MiSTer, drawn by the GPU (M6).
-#   sh /media/fat/dos-native/run_dos.sh [seconds, default 180]
-#   sh /media/fat/dos-native/run_dos.sh measure  plays by itself to the first fight (~3.5 min) and notes where the time goes
-#                                                 from the first street on; leave the controller alone. It starts
+# Portrait of Ruin on NitroSDK-PC's host on the MiSTer, drawn by the GPU.
+#   sh /media/fat/por-native/run_por.sh [seconds, default 180]
+#   sh /media/fat/por-native/run_por.sh measure  plays by itself into the castle grounds (~5 min) and notes where the time goes
+#                                                 from the castle grounds on; leave the controller alone. It starts
 #                                                 without a save and never touches yours
-#   sh /media/fat/dos-native/run_dos.sh replay dos-<time> [from] [to]  plays a run of yours (here or in logs/) again from its .inputs and
+#   sh /media/fat/por-native/run_por.sh replay por-<time> [from] [to]  plays a run of yours (here or in logs/) again from its .inputs and
 #                                                 .sav up to frame <to> (default 15000, ~5 min; 60 frames a second) and
 #                                                 notes where the time goes from frame <from> on (default 6500); same rules
-# Needs your own ROM (USA) in this folder as "Castlevania - Dawn of Sorrow (USA).nds". It is read, never changed; your
+# Needs your own ROM (USA) in this folder as "Castlevania - Portrait of Ruin (USA).nds". It is read, never changed; your
 # save is the .sav file next to it.
 # The game's screen is shown at 2x (every DS pixel the same size), the other one small in the corner: L3 hides it, R3
-# swaps the two, and L2 or R2 held shows the other screen until let go (Select, L and R stay the game's). The right
+# swaps the two, R2 held shows the other screen until let go, L2 held is the touch screen (right stick the cursor, R2
+# touches; a new game needs it for its emblem: draw a stroke, then OK). Select, L and R stay the game's. The right
 # stick pushed right or left shows the next border or the one before (the PNGs in borders/ here, and none), up or down
 # fills the screen or goes back to 2x; the last one chosen stays for the next start.
 # DOS_SCREENS=pip|stacked|side|top|bottom picks the layout, DOS_SCALE=fill fills the screen (2.5x, uneven pixels) and
 # DOS_SCALE=border starts with the first border (borders/ here, 640 x 480 each, or DOS_BORDER=<file or folder>), PND_240P=1
 # gives a 15 kHz CRT 240 lines without interlace. DOS_GPU=0 draws on the CPU.
 # settings.txt here (settings.sh says what it may hold) is read as play.sh reads it; what is set when this script
-# starts goes first. For playing, MiSTer's menu has the game's shortcut (dos_setup.sh): this script is for tests.
+# starts goes first. For playing, MiSTer's menu has the game's shortcut (por_setup.sh): this script is for tests.
 # Your buttons are written next to the log (.inputs), with the save as it was at the start (.sav): the same run can
 # then be played again on the PC to find a fault
 # Every frame's times go to a .frames file, for tools/frame_times.py. PND_FRAMES_AHEAD and PND_CORE_AHEAD (1 here) are
@@ -26,16 +27,16 @@
 # Don't set PND_WAKE_KB: the driver of SDK 0.5.83 then hangs when a frame's GL calls fill a 4 KB batch exactly
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SECS="${1:-180}"
-ROM="$HERE/Castlevania - Dawn of Sorrow (USA).nds"
+ROM="$HERE/Castlevania - Portrait of Ruin (USA).nds"
 [ -f "$ROM" ] || { echo "Put your ROM here first: $ROM"; exit 1; }
 
 . "$HERE/settings.sh"
 
 # One run at a time: two would share the GPU and the sound, and the first to end would load the menu over the other
-LOCK=/tmp/dos-native.lock
+LOCK=/tmp/por-native.lock
 if ! mkdir "$LOCK" 2>/dev/null; then
   OTHER="$(cat "$LOCK/pid" 2>/dev/null)"
-  if [ -n "$OTHER" ] && grep -q run_dos "/proc/$OTHER/cmdline" 2>/dev/null; then
+  if [ -n "$OTHER" ] && grep -q run_por "/proc/$OTHER/cmdline" 2>/dev/null; then
     echo "It is already running. Wait for it to end, or stop it with: kill $OTHER"
     exit 1
   fi
@@ -44,8 +45,8 @@ fi
 echo $$ > "$LOCK/pid"
 
 # The log is written in memory (the SD card is slow) and copied here after every part
-NAME="dos-$(date +%Y%m%d-%H%M%S).log"
-WORK="/tmp/dos-native-$$"
+NAME="por-$(date +%Y%m%d-%H%M%S).log"
+WORK="/tmp/por-native-$$"
 mkdir -p "$WORK"
 LOG="$WORK/$NAME"
 GAME=
@@ -92,8 +93,8 @@ run() {
     NITROSDK_PC_INTERPOLATE=off \
     PND_FRAMES_AHEAD="${PND_FRAMES_AHEAD-1}" PND_CORE_AHEAD="${PND_CORE_AHEAD-1}" DOS_FRAME_LOG="$WORK/frames" \
     PND_HUD="${PND_HUD:-1}" DOS_SCREENS="${DOS_SCREENS:-pip}" \
-    NITROSDK_PC_ROM_PATCH="$HERE/dos_no_required_touch_screen_v1.1.ips" "$@" \
-    timeout -s USR1 -k 5 "$T" ${PROFILE:+env "LD_PRELOAD=$PROFILE"} "$HERE/nitrosdk-pc" "$HERE/dos_module.so" "$ROM" >> "$LOG" 2>&1 &
+    "$@" \
+    timeout -s USR1 -k 5 "$T" ${PROFILE:+env "LD_PRELOAD=$PROFILE"} "$HERE/nitrosdk-pc" "$HERE/por_module.so" "$ROM" >> "$LOG" 2>&1 &
   GAME=$!
   wait $GAME
   echo "exit code $?" >> "$LOG"
@@ -109,13 +110,19 @@ if [ "$SECS" = measure ]; then
   { uname -a; ls -la "$HERE"; } >> "$LOG" 2>&1
   ln -s "$ROM" "$WORK/measure.nds"
   ROM="$WORK/measure.nds"
-  PRESSES="1300:START"
-  F=1600; while [ $F -le 3400 ]; do PRESSES="$PRESSES,$F:A"; F=$((F + 200)); done
-  F=3700; while [ $F -le 9200 ]; do PRESSES="$PRESSES,$F:A"; F=$((F + 100)); done
+  # PoR: the title, a new game on file 1 named "0", an emblem of one stroke and OK (touch), the prologue's text
+  # with A, then right through the forest into the castle grounds
+  PRESSES="1800:START,2100:A,2400:A,2700:A,3000:A,3300:A,3450:START,3550:A"
+  F=0; while [ $F -le 20 ]; do PRESSES="$PRESSES,$((3700 + F)):TOUCH@$((110 + F))/$((60 + F))*1"; F=$((F + 1)); done
+  PRESSES="$PRESSES,3800:TOUCH@128/131*10"
+  F=4000; while [ $F -le 13000 ]; do PRESSES="$PRESSES,$F:A"; F=$((F + 60)); done
+  PRESSES="$PRESSES,13200:RIGHT*300,13600:RIGHT*300,14000:RIGHT*400,14500:RIGHT*300,15000:RIGHT*600"
+  F=15700; while [ $F -le 16300 ]; do PRESSES="$PRESSES,$F:A"; F=$((F + 120)); done
+  PRESSES="$PRESSES,16500:RIGHT*600,17200:LEFT*300"
   PROFILE="$HERE/lib/libpcprof.so"
-  LINES_SHOWN=50 run "to the first fight, fixed clock" 300 NITROSDK_PC_FIXED_TIME=12:00 NITROSDK_PC_EXIT_FRAME=9300 \
+  LINES_SHOWN=50 run "into the castle grounds, fixed clock" 420 NITROSDK_PC_FIXED_TIME=12:00 NITROSDK_PC_EXIT_FRAME=17600 \
     XDG_CONFIG_HOME="$WORK" XDG_STATE_HOME="$WORK" NITROSDK_PC_AUTOPRESS="$PRESSES" \
-    DOS_PROFILE_FROM=5000 PCPROF_OUT="$WORK/profile"
+    DOS_PROFILE_FROM=13200 PCPROF_OUT="$WORK/profile"
   [ -f "$WORK/profile" ] && cp "$WORK/profile" "$HERE/${NAME%.log}.profile"
 elif [ "$SECS" = replay ]; then
   RUN="$HERE/$(basename "${2:-none}")"
@@ -141,5 +148,5 @@ else
   echo "clock $CLOCK" >> "$LOG"
   SAVE="${ROM%.nds}.sav"
   [ -f "$SAVE" ] && cp "$SAVE" "$HERE/${NAME%.log}.sav"
-  run "Dawn of Sorrow" "$SECS" NITROSDK_PC_FIXED_TIME="$CLOCK" NITROSDK_PC_INPUT_LOG="$WORK/inputs"
+  run "Portrait of Ruin" "$SECS" NITROSDK_PC_FIXED_TIME="$CLOCK" NITROSDK_PC_INPUT_LOG="$WORK/inputs"
 fi

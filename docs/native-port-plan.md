@@ -9,7 +9,7 @@ Written 2026-12-23, after the first session (mapping, naming, first boot). The d
 | ROM map | 11,883 functions: main 3,851, ITCM 263, 119 overlays. Libraries from 0x0208A238 (1,330 functions) |
 | SDK | NitroSDK 3.1 Release Plus 4 (DoS: 2.0). Also DWC 1.2, NitroWiFi 1.1, Ubiquitous CPS/SSL, Actimagine VX |
 | Names | 747 library names in `decomp/config` (332 of them functions that game code calls), plus the 18 BIOS names dsd had. 109 of DoS's 118 patched functions found, and 4 more through their SDK 3 counterparts |
-| First boot (PC, qemu) | four faults fixed. The "corrupted" message is the game's normal first boot. With ARM preemption (M1) it reaches the title, file select and name entry at 60 fps under the emulated driver |
+| PC (qemu) | title, file select, a new game (emblem by touch) and the first area at 60 fps under the emulated driver (M1, M2 without a save room yet) |
 | Touch | not needed for the main game. The bonus Sisters mode needs it |
 
 **Go.** Every DoS-specific blocker so far had a direct PoR counterpart, fixed in the same places as in DoS: names, the

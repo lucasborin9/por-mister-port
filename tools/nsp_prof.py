@@ -2,7 +2,7 @@
 """Where the native build's CPU time goes: the samples of a run_dos.sh measure (dos-<time>.profile, tools/pcprof.c) by
 part and by function.
 
-    nsp_prof.py <file.profile> <folder with the packaged nsp-armhf and dos_module.so> [--top N]
+    nsp_prof.py <file.profile> <folder with the packaged nsp-armhf and por_module.so> [--top N]
 
 The folder is ~/dos-mister/src/packaged, which scripts/docker/package_dos_native.sh fills. The game's own code gets its
 names from decomp/config (an address in an overlay can belong to several: it is given as ov?:address)."""
@@ -54,8 +54,8 @@ for line in open(a.profile):
     elif line.strip():
         pcs.append(int(line, 16))
 
-host, module = nm(a.folder / "nsp-armhf"), nm(a.folder / "dos_module.so")
-offsets = {"dos_module.so": segments(a.folder / "dos_module.so")}
+host, module = nm(a.folder / "nsp-armhf"), nm(a.folder / "por_module.so")
+offsets = {"por_module.so": segments(a.folder / "por_module.so")}
 # The host is linked at a fixed address: code at its executable segment
 flags = subprocess.run(["readelf", "-lW", str(a.folder / "nsp-armhf")], capture_output=True, text=True).stdout
 code = re.search(r"LOAD\s+0x\w+ 0x(\w+) 0x\w+ 0x(\w+) 0x\w+ R E", flags)
@@ -74,7 +74,7 @@ for pc in pcs:
         name = arm9(pc) if pc < MAIN_END else f"ov?:{pc & ~0xff:#x}"
     else:
         lo, hi, off, lib = next((m for m in maps if m[0] <= pc < m[1]), (0, 0, 0, "kernel or other"))
-        if lib == "dos_module.so":
+        if lib == "por_module.so":
             at = pc - lo + off
             address = next((at - o + v for o, v, s in offsets[lib] if o <= at < o + s), at)
             part, name = "module", module(address)

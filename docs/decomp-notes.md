@@ -147,3 +147,18 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   about 10 ms of CPU a frame on the title (under qemu, on the PC).
 - Run t2 (from the formatted save, START at 1800 and then A): the logos, the castle intro, the title (RANKING / GAME
   START / SHOP MODE), the attract intro, file select (SELECT DATA, NEW GAME on file 1) and the name entry keyboard.
+
+## M2 and M3 (2026-12-23)
+- **The fixed clock's give-up:** on the fixed clock (the tests and the MiSTer's play.sh) a stop needs the spinning
+  code found twice in the same state, else 500 signals, 2 s. The streaming thread's wait never repeats exactly, so each
+  wait took 2 s: 3,600 frames took 13 minutes in `swrun.sh`. On ARM the give-up is now 2 signals (about 5 ms,
+  `NITROSDK_PC_SPIN_GIVE_UP`). 9,000 frames now take 46 s. The warning is logged 20 times at most.
+- **Touch is needed for a new game:** after the name, EDIT EMBLEM wants a drawing (one stroke will do) and a tap on OK
+  (128, 131). A, START and the d-pad do nothing there, and OK on a blank emblem does nothing. The touch-panel path (the
+  game's own SDK 3.1 TP code, the layer's ARM7 tp.c, the samples at 0x027FFFAA) works as it is. On the MiSTer, L2
+  held is now the touch screen: the bottom screen in the main place, the right stick moving the host's cursor, which
+  the presenter draws, and R2 touching.
+- **First area on the PC:** from no save, the sequence in `run_por.sh measure` gets through the first-boot format, the
+  title, a new game (name "0", emblem, OK), the 1944 prologue and the forest dialogue, and into play: Jonathan walks
+  into the castle grounds, the top-screen map fills in, X switches to Charlotte. The packaged build holds 60 fps
+  under the emulated driver on the PC, with 53–56 in two cutscene stretches. Saving in a save room isn't tested yet.

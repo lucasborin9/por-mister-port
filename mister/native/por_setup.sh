@@ -1,19 +1,19 @@
 #!/bin/bash
-# dos_setup.sh - Dawn of Sorrow's setup, for MiSTer's Scripts menu (/media/fat/Scripts/dos_setup.sh).
+# por_setup.sh - Portrait of Ruin's setup, for MiSTer's Scripts menu (/media/fat/Scripts/por_setup.sh).
 #
-# It finds your ROM and checks it, puts "CV Dawn of Sorrow" in MiSTer's menu (_Other) and starts the launcher that
+# It finds your ROM and checks it, puts "CV Portrait of Ruin" in MiSTer's menu (_Other) and starts the launcher that
 # plays it, now and at every boot. It asks nothing: the display is chosen in play (the right stick, remembered), and
 # settings.txt in the game's folder holds the rest (settings.sh lists them), 240 lines for a 15 kHz CRT among them.
 # Running it again does no harm.
-#   dos_setup.sh --off    takes the game out of the menu and the launcher out of the boot (the game's folder stays)
+#   por_setup.sh --off    takes the game out of the menu and the launcher out of the boot (the game's folder stays)
 # Based on the Pinedra SDK's standalone setup.sh (docs/08-shipping.md, "A standalone port").
-PORT_DIR=/media/fat/dos-native
-CORE=dos-native/core/PinedraSDK
+PORT_DIR=/media/fat/por-native
+CORE=por-native/core/PinedraSDK
 MENU_DIR=/media/fat/_Other
-SHORTCUT="CV Dawn of Sorrow"
+SHORTCUT="CV Portrait of Ruin"
 DAEMON="$PORT_DIR/launcher.sh"
-ROM_NAME="Castlevania - Dawn of Sorrow (USA).nds"
-ROM_SHA1=47530ff87e608f88105a314fdf36dc385f8dec94
+ROM_NAME="Castlevania - Portrait of Ruin (USA).nds"
+ROM_SHA1=382602e3615b2282eead584014125e71b5b0f033
 ROM_SIZE=67108864
 STARTUP=${STARTUP:-/media/fat/linux/user-startup.sh}
 TAG="[pinedra-port $PORT_DIR]"
@@ -25,14 +25,14 @@ if [ "${1:-}" = --off ]; then
     if has_line; then grep -vF -e "$TAG" "$STARTUP" > "$STARTUP.new" && mv "$STARTUP.new" "$STARTUP"; fi
     rm -f "$MENU_DIR/$SHORTCUT.mgl"
     rmdir "$MENU_DIR" 2> /dev/null
-    echo "Done: Dawn of Sorrow is out of the menu and its launcher no longer starts at boot."
+    echo "Done: Portrait of Ruin is out of the menu and its launcher no longer starts at boot."
     exit 0
 fi
 
-echo "Dawn of Sorrow for MiSTer: setup"
+echo "Portrait of Ruin for MiSTer: setup"
 echo
 [ -f "$PORT_DIR/nitrosdk-pc" ] && [ -f "/media/fat/$CORE.rbf" ] || {
-    echo "The game's folder isn't complete: copy dos-native to /media/fat/ first."
+    echo "The game's folder isn't complete: copy por-native to /media/fat/ first."
     exit 1
 }
 
@@ -53,19 +53,19 @@ else
         if rom_ok "$F"; then FOUND=$F; break; fi
     done < <(find "$PORT_DIR" /media/fat/games/NDS /media/fat/games/nds -maxdepth 3 -iname '*.nds' -print0 2> /dev/null)
     if [ -z "$FOUND" ]; then
-        echo "No Dawn of Sorrow (USA) ROM found. Put yours in $PORT_DIR or /media/fat/games/NDS and run this again."
+        echo "No Portrait of Ruin (USA) ROM found. Put yours in $PORT_DIR or /media/fat/games/NDS and run this again."
         exit 1
     fi
     cp "$FOUND" "$PORT_DIR/$ROM_NAME" && echo "ROM: found and checked, $FOUND copied in."
 fi
 
 # The menu and the launcher, as the SDK's setup does it
-chmod +x "$DAEMON" "$PORT_DIR/play.sh" "$PORT_DIR/run_dos.sh" "$PORT_DIR/nitrosdk-pc" 2> /dev/null
+chmod +x "$DAEMON" "$PORT_DIR/play.sh" "$PORT_DIR/run_por.sh" "$PORT_DIR/nitrosdk-pc" 2> /dev/null
 if ! has_line; then
     mkdir -p "$(dirname "$STARTUP")"
     [ -f "$STARTUP" ] || printf '#!/bin/sh\n' > "$STARTUP"
     [ -n "$(tail -c 1 "$STARTUP")" ] && echo >> "$STARTUP"
-    printf '%s\n%s\n' "# $TAG: starts Dawn of Sorrow on the Pinedra core (dos_setup.sh added this)" \
+    printf '%s\n%s\n' "# $TAG: starts Portrait of Ruin on the Pinedra core (por_setup.sh added this)" \
         "[ -x \"$DAEMON\" ] && $DAEMON # $TAG" >> "$STARTUP"
 fi
 mkdir -p "$MENU_DIR"
@@ -74,3 +74,4 @@ printf '<mistergamedescription>\n  <rbf>%s</rbf>\n  <setname>%s</setname>\n</mis
 "$DAEMON"
 echo "Done: start the game from MiSTer's menu, $(basename "$MENU_DIR" | sed 's/^_//') > $SHORTCUT."
 echo "Map the controller there the first time (A to R3), and Stick 2 in the main menu for the right stick."
+echo "Touch: hold L2, move the cursor with the right stick, press R2 to touch (a new game's emblem needs it)."

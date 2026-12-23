@@ -36,6 +36,9 @@
 //                               the next border or the one before. With them on, the game is given none of these four
 //                               buttons nor the right stick (the host would take L2 for fast forward, R2, R3 and the
 //                               right stick for the touch screen)
+//   por-mister: L2 held is the touch screen instead of a peek: the bottom screen in the main place, the right stick
+//                               moving the host's touch cursor (drawn there) and R2 touching where it is. PoR needs it
+//                               to draw a new game's emblem and tap OK, and in the Sisters mode. R2 alone still peeks
 // The driver's own overlay (frame rate, CPU and GPU time) is PND_HUD=1 in the start script.
 
 #include "mister_present.h"
@@ -140,13 +143,24 @@ static Layout sLayout = L_PIP;
 static int sPipSize = 25;
 static int sMain = 1; // the big screen (pip), the one shown (single), the upper or left one (stacked, side)
 static bool sShowSecond = true, sHotkeys = true;
-static bool sPeek; // L2 or R2 held: the other screen in the main one's place
+static bool sPeek; // R2 held (or L2, without touch): the other screen in the main one's place
+static bool sTouchMode; // por-mister: L2 held: the touch screen (bottom) in the main place, with the cursor
 
-// The screen in the main place now: sMain, or the other one while peeking
+// The screen in the main place now: sMain, or the other one while peeking, or the bottom one (1) while touching
 static int Main(void) {
     const bool both = sShowSecond && (sLayout == L_STACKED || sLayout == L_SIDE);
+    if (sTouchMode && !both) {
+        return 1;
+    }
     return sMain ^ (sPeek && !both);
 }
+
+// The host's touch cursor (host/video.c), which the presenter draws as the host's own window would
+bool pc_video_cursor_state(float *x, float *y, bool *touching);
+static void DrawCursor(Rect r, bool shown);
+// Where the bottom screen went in the last frame the GPU draws (dos_mister_begin), for the cursor over it
+static Rect sCursorRect;
+static bool sCursorScreenShown;
 static char sCorner[3] = "tr";
 static int sIntScale;
 
@@ -576,11 +590,15 @@ static void InputPoll(void) {
     }
     SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_LEFTX, (Sint16)(sPadAxes[0] * 256));
     SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_LEFTY, (Sint16)(sPadAxes[1] * 256));
-    // Nor the right stick, which picks the border (and would be the host's touch cursor, which the game, patched, needs not)
-    SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_RIGHTX, sHotkeys ? 0 : (Sint16)(sPadAxes[2] * 256));
-    SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_RIGHTY, sHotkeys ? 0 : (Sint16)(sPadAxes[3] * 256));
+    // Nor the right stick, which picks the border, except in touch mode (L2 held), where it is the host's touch cursor
+    // and R2 its touch (the host's binding is the right trigger)
+    const bool touchMode = sHotkeys && (sPadButtons & (1u << 12)) != 0;
+    const bool stick = !sHotkeys || touchMode;
+    SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_RIGHTX, stick ? (Sint16)(sPadAxes[2] * 256) : 0);
+    SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_RIGHTY, stick ? (Sint16)(sPadAxes[3] * 256) : 0);
     SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, (buttons & (1u << 12)) ? 32767 : 0);
-    SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, (buttons & (1u << 13)) ? 32767 : 0);
+    const bool touch = (buttons & (1u << 13)) != 0 || (touchMode && (sPadButtons & (1u << 13)) != 0);
+    SDL_SetJoystickVirtualAxis(sVirtual, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, touch ? 32767 : 0);
 }
 
 // Player 1's buttons as the core passed them (for the log), and the screen hotkeys: on their press L3 the second
@@ -597,10 +615,16 @@ static uint32_t Controls(int *count, char *name, size_t nameSize) {
     snprintf(name, nameSize, "%s", sCtl != NULL ? "MiSTer gamepad" : "none");
     if (sHotkeys) {
         const bool l = (buttons & (1u << 14)) != 0, r = (buttons & (1u << 15)) != 0;
-        sPeek = (buttons & (3u << 12)) != 0;
+        static bool prevTouch;
+        sTouchMode = (buttons & (1u << 12)) != 0;
+        sPeek = !sTouchMode && (buttons & (1u << 13)) != 0;
         if (sPeek != prevPeek) {
             fprintf(stderr, "[mister] peek %s\n", sPeek ? "on" : "off");
             prevPeek = sPeek;
+        }
+        if (sTouchMode != prevTouch) {
+            fprintf(stderr, "[mister] touch mode %s\n", sTouchMode ? "on" : "off");
+            prevTouch = sTouchMode;
         }
         if (l && !prevL) {
             sShowSecond = !sShowSecond;
@@ -608,7 +632,9 @@ static uint32_t Controls(int *count, char *name, size_t nameSize) {
         }
         const int x = sPadAxes[2], y = sPadAxes[3];
         const int ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
-        if (!pushed && (ax >= STICK_PUSHED || ay >= STICK_PUSHED)) {
+        if (sTouchMode) {
+            pushed = true; // the stick is the cursor's: no border change until it comes back to the middle
+        } else if (!pushed && (ax >= STICK_PUSHED || ay >= STICK_PUSHED)) {
             pushed = true;
             if (ax >= ay && sBorders > 0) {
                 // The whole scale's borders, -1 (none) to sBorders - 1, round; from fill, on from the one it left
@@ -737,10 +763,29 @@ int dos_mister_begin(DosMisterPlace places[2]) {
             places[count++] = (DosMisterPlace){s, rect[s].x, rect[s].y, rect[s].w, rect[s].h};
         }
     }
+    sCursorRect = rect[1];
+    sCursorScreenShown = shown[1];
     return count;
 }
 
-void dos_mister_end(void) { pnd_swap(); }
+// por-mister: the touch cursor over the GPU's frame, with the matrices kept as DrawBorder keeps them
+void dos_mister_end(void) {
+    float cx, cy;
+    bool touching;
+    if (sCursorScreenShown && pc_video_cursor_state(&cx, &cy, &touching)) {
+        p_MatrixMode(K_PROJECTION);
+        p_PushMatrix();
+        p_MatrixMode(K_MODELVIEW);
+        p_PushMatrix();
+        SetupState();
+        DrawCursor(sCursorRect, true);
+        p_MatrixMode(K_PROJECTION);
+        p_PopMatrix();
+        p_MatrixMode(K_MODELVIEW);
+        p_PopMatrix();
+    }
+    pnd_swap();
+}
 
 // The border, over the big screen and under the small one; the matrices and the state as they were
 static void DrawBorder(void) {
@@ -775,6 +820,32 @@ void dos_mister_border(void) {
     if (sState == 1 && sBorder >= 0) {
         DrawBorder();
     }
+}
+
+// por-mister: the host's touch cursor over the bottom screen where it is shown: a black-edged square, white at rest
+// and blue while touching, as the host's window draws it, a little larger than a DS pixel at any scale
+static void FillRect(float x, float y, float w, float h, float r, float g, float b) {
+    p_Color4f(r, g, b, 1);
+    p_Begin(K_QUADS);
+    p_Vertex2f(x, y);
+    p_Vertex2f(x + w, y);
+    p_Vertex2f(x + w, y + h);
+    p_Vertex2f(x, y + h);
+    p_End();
+}
+
+static void DrawCursor(Rect r, bool shown) {
+    float cx, cy;
+    bool touching;
+    if (!shown || !pc_video_cursor_state(&cx, &cy, &touching)) {
+        return;
+    }
+    const float x = r.x + (SDL_floorf(cx) + 0.5f) * r.w / DS_W, y = r.y + (SDL_floorf(cy) + 0.5f) * r.h / DS_H;
+    const float s = SDL_max(3.0f, r.w / DS_W * 1.5f);
+    p_Disable(K_TEXTURE_2D);
+    FillRect(x - s - 1, y - s - 1, 2 * s + 2, 2 * s + 2, 0, 0, 0);
+    FillRect(x - s, y - s, 2 * s, 2 * s, touching ? 0.12f : 1, touching ? 0.55f : 1, 1);
+    SetupState();
 }
 
 bool dos_mister_present(const uint32_t *top, int top_width, const uint32_t *bottom, int bottom_width) {
@@ -846,6 +917,7 @@ bool dos_mister_present(const uint32_t *top, int top_width, const uint32_t *bott
             SetupState();
         }
     }
+    DrawCursor(rect[1], shown[1] && src[1] != NULL);
     pnd_swap();
     dos_io_save_tick();
 

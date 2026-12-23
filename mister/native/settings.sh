@@ -1,4 +1,4 @@
-# Read by play.sh and run_dos.sh (sourced, with HERE set): settings.txt in this folder, lines of NAME=value, sets
+# Read by play.sh and run_por.sh (sourced, with HERE set): settings.txt in this folder, lines of NAME=value, sets
 # any of the names below for the game. Something already set when the game starts goes first, so a test over ssh can
 # still override them. The file is written by hand; without it the game's defaults apply.
 #   DOS_SCREENS=pip|stacked|side|top|bottom   the layout (pip: the game's screen big, the map small in a corner)
