@@ -1,0 +1,302 @@
+# DoS library functions named by hand (M1b): "address name  # evidence".
+# Addresses and NitroSDK/NitroSystem names only. libalign.py takes these as fixed and aligns the rest around them.
+# DoS lays out GX.c and GX_vramcnt.c in reverse source order.
+
+# GX.c
+0x0205bf10 GXx_SetMasterBrightness_  # no register literal (address is an argument), first of GX.c reversed
+0x0205bf3c GXS_SetGraphicsMode       # writes 0x04001000
+0x0205bf58 GX_SetGraphicsMode
+0x0205bfcc GX_DispOn                 # restores the saved display mode into DISPCNT bits 16-17
+0x0205c018 GX_DispOff                # saves DISPCNT bits 16-17, clears them
+0x0205c060 GX_VBlankIntr             # DISPSTAT bit 3
+0x0205c090 GX_HBlankIntr             # DISPSTAT bit 4
+0x0205c0c0 GX_Init
+# GX_state.c
+0x0205c258 GX_InitGXState            # zeroes the 13 u16 fields of the bank state at 0x0219a818, clears VRAMCNT
+# GX_vramcnt.c (bank state at 0x0219a818: lcdc bg obj arm7 tex texPltt clrImg bgExt objExt subBg subObj ...)
+0x0205c2d8 GX_DisableBankForLCDC     # tail call disableBankForX_(&state.lcdc)
+0x0205c2ec disableBankForX_          # writes every VRAMCNT register
+0x0205c3d0 GX_ResetBankForTexPltt    # tail call resetBankForX_(&state.texPltt)
+0x0205c3e4 GX_ResetBankForTex        # tail call resetBankForX_(&state.tex)
+0x0205c3f8 resetBankForX_            # moves the field's banks to lcdc, calls GX_VRAMCNT_SetLCDC_
+0x0205c430 GX_SetBankForSubOBJ       # VRAMCNT_D, VRAMCNT_I
+0x0205c4ac GX_SetBankForSubBG        # VRAMCNT_C, H, I
+0x0205c558 GX_SetBankForLCDC         # state.lcdc |= arg, tail call GX_VRAMCNT_SetLCDC_
+0x0205c578 GX_SetBankForTexPltt      # VRAMCNT_E, F, G
+0x0205c66c GX_SetBankForTex          # VRAMCNT_A-D and DISP3DCNT
+0x0205c870 GX_SetBankForOBJ          # VRAMCNT_A, B, E, F, G
+0x0205c9dc GX_SetBankForBG           # VRAMCNT_A-G
+0x0205cc94 GX_VRAMCNT_SetLCDC_       # every VRAMCNT register, last of GX_vramcnt.c reversed
+# GX_bgcnt.c (reversed; G2_GetBG3CharPtr, G2_GetBG0CharPtr, G2S_GetBG1ScrPtr, G2S_GetBG0ScrPtr stripped)
+0x0205cd4c G2S_GetBG3CharPtr         # sub DISPCNT, sub BG3CNT
+0x0205cd9c G2S_GetBG2CharPtr         # sub DISPCNT, sub BG2CNT
+0x0205cde4 G2_GetBG2CharPtr          # BG2CNT
+0x0205ce3c G2S_GetBG1CharPtr         # sub BG1CNT
+0x0205ce5c G2_GetBG1CharPtr          # BG1CNT
+0x0205ce90 G2S_GetBG0CharPtr         # sub BG0CNT
+0x0205ceb0 G2S_GetBG3ScrPtr          # sub DISPCNT, sub BG3CNT
+0x0205cf30 G2_GetBG3ScrPtr           # BG3CNT
+0x0205cfbc G2S_GetBG2ScrPtr          # sub DISPCNT, sub BG2CNT
+0x0205d03c G2_GetBG2ScrPtr           # BG2CNT
+0x0205d0c8 G2_GetBG1ScrPtr           # BG1CNT
+0x0205d0fc G2_GetBG0ScrPtr           # BG0CNT
+# GX_g2.c
+0x0205d130 G2x_SetBlendAlpha_        # effect bits 0x40, two planes and two EVs packed into *reg
+# GX_g3imm.c (reversed)
+0x0205d14c G3_MultMtx33              # GXFIFO command 0x1a, then 36 bytes
+0x0205d168 G3_MultMtx43              # GXFIFO command 0x19, then 48 bytes
+0x0205d184 G3_LoadMtx43              # GXFIFO command 0x17, then 48 bytes
+# GX_g3x.c (reversed; matches NitroSDK's g3x.c order read backwards)
+0x0205d1a0 GXi_NopClearFifo128_      # 128 zero words to the FIFO
+0x0205d234 G3X_GetMtxStackLevelPJ    # GXSTAT busy bit, bit 13
+0x0205d260 G3X_GetMtxStackLevelPV    # GXSTAT busy bit, bits 8-12
+0x0205d28c G3X_InitTable             # edge colour, fog table, toon table
+0x0205d344 G3X_SetClearColor         # CLEAR_COLOR, CLEAR_DEPTH
+0x0205d374 G3X_SetFogTable           # copies to FOG_TABLE
+0x0205d388 G3X_GetVectorMtx          # 36 bytes from VECMTX_RESULT
+0x0205d3d0 G3X_GetClipMtx            # 64 bytes from CLIPMTX_RESULT
+0x0205d418 G3X_SetFog                # DISP3DCNT, FOG_OFFSET
+0x0205d46c G3X_ResetMtxStack         # calls both level getters; before InitMtxStack in the reversed order
+0x0205d518 G3X_InitMtxStack
+0x0205d5c8 G3X_ClearFifo             # calls GXi_NopClearFifo128_
+0x0205d5fc G3X_Reset                 # DISP3DCNT, POLYGON_ATTR, TEXIMAGE_PARAM, PLTT_BASE
+0x0205d684 G3X_Init
+# Callees fixed by the above
+0x0205e940 GX_SendFifo48B            # G3_MultMtx43/G3_LoadMtx43 tail-call it with GXFIFO
+0x02061e5c MI_Copy36B                # G3_MultMtx33 and G3X_GetVectorMtx (3x3)
+0x02061e9c MI_Copy64B                # G3X_GetClipMtx (4x4)
+# GX_load2d.c (reversed); each load is told apart by the BG pointer getter it calls or its VRAM address
+0x0205df18 GXS_LoadBG3Char           # calls G2S_GetBG3CharPtr
+0x0205df80 GX_LoadBG2Char            # calls G2_GetBG2CharPtr
+0x0205dfe8 GX_LoadBG1Char            # calls G2_GetBG1CharPtr
+0x0205e050 GXS_LoadBG3Scr            # calls G2S_GetBG3ScrPtr
+0x0205e0b8 GX_LoadBG3Scr             # calls G2_GetBG3ScrPtr
+0x0205e120 GXS_LoadBG2Scr            # calls G2S_GetBG2ScrPtr
+0x0205e188 GX_LoadBG2Scr             # calls G2_GetBG2ScrPtr
+0x0205e1f0 GX_LoadBG1Scr             # calls G2_GetBG1ScrPtr
+0x0205e258 GX_LoadBG0Scr             # calls G2_GetBG0ScrPtr
+0x0205e2c0 GXS_LoadOBJ               # 32-bit copy, no literal (0x06600000 is an immediate)
+0x0205e320 GX_LoadOBJ                # 32-bit copy, no literal (0x06400000)
+0x0205e380 GXS_LoadOAM               # 0x07000400
+0x0205e3e8 GX_LoadOAM                # 32-bit copy, no literal (0x07000000)
+0x0205e444 GXS_LoadOBJPltt           # 0x05000600
+0x0205e4ac GX_LoadOBJPltt            # 0x05000200
+0x0205e514 GXS_LoadBGPltt            # 0x05000400
+0x0205e57c GX_LoadBGPltt             # 16-bit copy, no literal (0x05000000)
+# GX_load3d.c (reversed; clear-image loads stripped)
+0x0205e5d8 GX_EndLoadTexPltt         # waits for the DMA, restores the bank with GX_SetBankForTexPltt
+0x0205e630 GX_LoadTexPltt
+0x0205e6a4 GX_BeginLoadTexPltt       # GX_ResetBankForTexPltt, saves the bank
+0x0205e6ec GX_EndLoadTex             # restores the bank with GX_SetBankForTex
+0x0205e75c GX_LoadTex
+0x0205e8c0 GX_BeginLoadTex           # GX_ResetBankForTex, saves the bank
+# MI_dma.c (16-bit/32-bit told apart by the GX loads that call them)
+0x020615d8 MI_StopDma                # clears DMAxCNT enable bits, DMA0 dummy write
+0x0206165c MI_WaitDma                # loops on DMAxCNT bit 31, DMA0 dummy write
+0x020616cc MI_IsDmaBusy              # DMAxCNT bit 31
+0x02061870 MI_DmaCopy16              # called by the 16-bit GX loads (screens, palettes)
+0x020618e8 MI_DmaCopy32              # called by the 32-bit GX loads (characters, OBJ, OAM, textures)
+0x02061964 MI_DmaFill32              # DMA fill register 0x040000e0, control 0x85000000
+# MI_memory.c (forward)
+0x02061d44 MIi_CpuClear16            # halfword stores of r0
+0x02061d5c MIi_CpuCopy16             # halfword copy; the 16-bit GX loads' CPU path
+0x02061d78 MIi_CpuClear32            # word stores of r0
+0x02061d8c MIi_CpuCopy32             # word copy; the 32-bit GX loads' CPU path
+0x02061da4 MIi_CpuSend32             # word copy to one address
+0x02061dbc MIi_CpuClearFast          # 8-register stores, then words
+0x02061e08 MIi_CpuCopyFast           # 8-register copy, then words
+0x02061e40 MI_Copy32B
+0x02061e78 MI_Copy48B
+0x02061ec8 MI_CpuFill8
+0x02061f5c MI_CpuCopy8
+0x0206208c MI_Zero36B                # three 12-byte zero stores
+# OS_interrupt.c (reversed)
+0x0205ea84 OS_ResetRequestIrqMask    # IME off, swaps IF
+0x0205eab8 OS_DisableIrqMask         # IE &= ~mask
+0x0205eb00 OS_EnableIrqMask          # IE |= mask
+0x0205eb38 OS_SetIrqMask             # IE = mask
+0x0205ec04 OS_GetIrqFunction         # one argument, returns the table entry (or the DMA/timer callback) of its lowest bit: M1 had OS_SetIrqFunction
+0x0205ec90 OS_SetIrqFunction         # stores the function in the table for each bit of the mask, DMA/timer bits in the callback info; PXI_InitFifo calls it (M1: OS_LockCartridge)
+0x0205eb6c OSi_EnterTimerCallback    # timer callback table, calls OS_EnableIrqMask
+0x0205ebb8 OSi_EnterDmaCallback      # DMA callback table, calls OS_EnableIrqMask
+# OS_thread.c
+0x0205f2a0 OS_SetThreadStackWarningOffset  # writes the 0x597dfbd9 stack magic at stack bottom + offset
+# OS_alarm.c
+0x02061100 OS_CreateAlarm            # clears handler and tag
+# OS_system.c (forward)
+0x02061274 OS_EnableInterrupts       # CPSR I bit cleared
+0x02061288 OS_DisableInterrupts      # CPSR I bit set
+0x0206129c OS_RestoreInterrupts      # CPSR I bit from the argument
+0x020612b4 OS_DisableInterrupts_IrqAndFiq
+0x020612c8 OS_RestoreInterrupts_IrqAndFiq
+0x020612e0 OS_GetProcMode            # CPSR & 0x1f
+0x020612ec OS_Halt                   # CP15 wait for interrupt
+0x020612f8 OS_SpinWait               # subs/bcs loop
+# OS_reset.c
+0x02061304 OS_Terminate              # disables interrupts, halts forever
+0x02061318 OSi_CommonCallback        # PXI reset command 0x10, else OS_Terminate
+0x02063858 PXI_InitFifo              # IPCSYNC handshake with the ARM7, FIFO CNT 0xC408, 32 callbacks cleared (M4: 0x02063220, named by size alone, takes 3 args)
+0x020635e0 PXI_Init                  # jumps to PXI_InitFifo (M4)
+0x020637c4 PXI_IsCallbackReady       # reads the ARM7 ready flags at 0x027FFC04 (SDK 2.0 place); OS_InitReset waits on it (M4: M1 had FSi_SeekDirDirect)
+0x020637ec PXI_SetFifoRecvCallback   # sets the ARM9 ready flag at 0x027FFC00 with interrupts off (M4: M1 had FSi_StrNICmp)
+0x02063710 PXI_SendWordByFifo        # packs tag (5 bits), error bit, data << 6; FIFO full check on 0x04000184 bit 1, writes 0x04000188
+0x0205f8b0 OS_InitContext            # called from thread creation, no privileged instructions (M4)
+0x0205f914 OS_SaveContext            # mrs/msr, called once from OSi_RescheduleThread before the load (M4)
+0x0205f960 OS_LoadContext            # msr spsr then a return to the thread, called from OSi_RescheduleThread (M4; SIGILL native)
+# CARD (M4, from the block's call map; M1 had RTC names on the four wrappers and the lock cores as CARD_UnlockRom/CARD_LockBackup)
+0x02067d00 CARD_UnlockBackup         # tail jump to CARDi_UnlockResource
+0x02067d10 CARD_LockBackup           # tail jump to CARDi_LockResource
+0x02067d20 CARD_UnlockRom            # OSi_FreeCardBus, then CARDi_UnlockResource
+0x02067d40 CARD_LockRom              # CARDi_LockResource, then OSi_AllocateCardBus
+0x02067f20 CARDi_UnlockResource      # interrupts off, wakes the waiting thread, OS_Terminate on misuse
+0x02067fc4 CARDi_LockResource        # interrupts off, sleeps until free, OS_Terminate on misuse
+0x020687bc CARD_Init                 # starts the card task (0x02067e24), FIFO and pulled-out callbacks; called by FSi_InitRom
+0x02068850 CARDi_ReadRom             # the file system's ROM reads (FS 0x02065860), DMA, waits on the ARM7
+0x0206836c CARD_IdentifyBackup       # calls CARDi_IdentifyBackupCore
+# CP15 protection unit (M4, from the instructions: mcr/mrc p15 c1 and c6; M1 had OS_GetDTCMAddress on the region 1 setter)
+0x020609ec OS_EnableProtectionUnit   # c1 control, bit 0 set
+0x020609fc OS_DisableProtectionUnit  # c1 control, bit 0 cleared
+0x02060a0c OS_SetProtectionRegion1   # mcr p15, 0, r0, c6, c1, 0
+0x02060a14 OS_GetProtectionRegion1   # mrc p15, 0, r0, c6, c1, 0
+# OS_thread.c (thread list linked at +0x68, priority at +0x70)
+0x0205f130 OSi_IdleThreadProc        # enables interrupts, halts in a loop; OS_InitThread's idle thread
+0x0205f144 OS_SetSwitchThreadCallback  # swaps the callback in the thread info
+0x0205f178 OSi_SleepAlarmCallback    # tail call OS_WakeupThreadDirect
+0x0205f184 OS_Sleep                  # alarm, ms to ticks (x 0x82ea), sleeps until it fires
+0x0205f1ec OS_SetThreadPriority      # finds the thread in the list, moves it by priority, reschedules
+0x0205f2bc OSi_RescheduleThread      # OS_GetProcMode, OS_SelectThread, switch callback
+0x0205f3c8 OS_WakeupThreadDirect     # one thread ready, reschedules
+0x0205f3fc OS_WakeupThread           # every thread of a queue ready; mutex unlock and message send call it
+0x0205f470 OS_SleepThread            # mutex lock and message waits call it
+0x0205f4ec OS_ExitThread             # unlocks the thread's mutexes, wakes joiners; CreateThread's return address
+0x0205f548 OS_CreateThread           # clears the stack, writes the stack magic words
+0x0205f650 OS_InitThread             # idle thread with a 0x400 stack
+# OS_message.c (reversed; Jam/Receive/Send by order)
+0x0205fb2c OS_JamMessage
+0x0205fbe0 OS_ReceiveMessage
+0x0205fc8c OS_SendMessage
+0x0205fd34 OS_InitMessageQueue
+# OS_mutex.c (reversed)
+0x0205fdc8 OS_TryLockMutex
+0x0205fe34 OSi_UnlockAllMutex
+0x0205fe84 OS_UnlockMutex            # calls OS_WakeupThread
+0x0205fef4 OS_LockMutex              # calls OS_SleepThread
+0x0205ff80 OS_InitMutex
+# OS_cache.c (forward; told apart by the CP15 c7 operation)
+0x0205ff94 DC_StoreAll               # c7,c10,2 by set/way
+0x0205ffc0 DC_FlushAll               # c7,c14,2 by set/way
+0x0205ffec DC_InvalidateRange        # c7,c6,1
+0x02060008 DC_StoreRange             # c7,c10,1
+0x02060024 DC_FlushRange             # c7,c14,1
+0x02060040 DC_WaitWriteBufferEmpty   # c7,c10,4
+0x0206004c IC_InvalidateRange        # c7,c5,1
+# OS_arena.c (reversed; arena info at 0x027ffda0, lo[9] then hi[9])
+0x020600b4 OS_AllocFromArenaLo       # GetArenaLo, GetArenaHi, aligns, SetArenaLo
+0x0206013c OS_SetArenaLo             # stores at +0xda0 (lo)
+0x02060150 OS_SetArenaHi             # stores at +0xdc4 (hi)
+0x02060164 OS_GetInitArenaLo         # its result goes to OS_SetArenaLo in OS_InitArenaEx
+0x0206024c OS_GetInitArenaHi         # its result goes to OS_SetArenaHi
+0x02060374 OS_GetArenaLo             # loads +0xda0
+0x02060388 OS_GetArenaHi             # loads +0xdc4
+0x0206039c OS_InitArenaEx            # arena 2 only
+0x02060410 OS_InitArena              # once (flag), every arena
+# OS_alloc.c (reversed)
+0x02060528 OS_DestroyHeap
+0x02060580 OS_CreateHeap             # 32-byte aligned cell
+0x02060620 OS_ClearAlloc
+0x02060634 OS_InitAlloc              # heap info at the arena bounds, 32-byte aligned
+0x020606f0 OS_SetCurrentHeap         # swaps the current heap
+0x0206072c OS_FreeToHeap             # DLExtract from allocated, DLInsert into free
+0x020607a0 OS_AllocFromHeap          # DLExtract from free, DLAddFront to allocated
+# GX_g3_util.c (reversed; the rotations told apart by the matrix written to MTX_MULT_3x3)
+0x0205d7e0 G3_RotZ                   # rows (c s 0)(-s c 0)(0 0 1)
+0x0205d81c G3_RotY                   # rows (c 0 -s)(0 1 0)(s 0 c)
+0x0205d858 G3_RotX                   # rows (1 0 0)(0 c s)(0 -s c)
+0x0205d894 G3i_LookAt_               # cross products, MTX_LOAD_4x3
+0x0205da2c G3i_OrthoW_               # reciprocals through the divider, raw 64-bit results
+0x0205dd28 G3i_PerspectiveW_         # FX_GetDivResult (cos/sin), then reciprocals
+# FX_mtx33.c / FX_mtx43.c / FX_mtx44.c
+0x0205ac98 MTX_Identity33_
+0x0205acbc MTX_RotX33_               # (1 0 0)(0 c s)(0 -s c)
+0x0205acd8 MTX_RotY33_               # (c 0 -s)(0 1 0)(s 0 c)
+0x0205acf4 MTX_RotZ33_               # (c s 0)(-s c 0)(0 0 1)
+0x0205ad0c MTX_Concat33              # 3x3 product, temporary when the output is an input
+0x0205af94 MTX_Copy43To44_           # 4x3 rows widened with 0, last row 0x1000
+0x0205b5e8 MTX_Copy44To43_           # 4x4 rows narrowed
+# FX_cp.c (divider at 0x04000280, square root at 0x040002b0)
+0x0205b940 FX_DivAsync               # 64/32 mode, numerator a<<32
+0x0205b978 FX_GetSqrtResult          # waits, (result + 0x200) >> 10
+0x0205b9a4 FX_InvAsync               # numerator 0x1000<<32
+0x0205b9e0 FX_GetDivResult           # waits, rounds the 64-bit quotient >> 20
+0x0205ba1c FX_GetDivResultFx64c      # waits, raw 64-bit quotient
+0x0205ba44 FX_Sqrt                   # 0 for x <= 0, 64-bit mode x<<32, FX_GetSqrtResult
+0x0205ba94 FX_Div                    # FX_DivAsync then FX_GetDivResult
+# FX_vec.c (reversed)
+0x0205bab0 VEC_Normalize             # square root and divider
+0x0205bbf0 VEC_Mag                   # x*x + y*y + z*z through the square root unit
+0x0205bc58 VEC_CrossProduct
+0x0205bcf4 VEC_DotProduct            # 32-bit components, rounded >> 12
+# FX_atan.c
+0x0205bd38 FX_Atan2                  # FX_Div twice, arctangent table (u16 result, as in pokediamond)
+# FS_file.c (each command function told apart by the FS command number it sends)
+0x02065010 FS_ReadFile               # tail call FSi_ReadFileCore, async 0
+0x02065020 FS_ReadFileAsync          # tail call FSi_ReadFileCore, async 1
+0x0206507c FS_WaitAsync              # sleeps until the file's command finishes
+0x02065124 FS_CloseFile              # command 8 (CLOSEFILE)
+0x0206516c FS_OpenFile               # FS_ConvertPathToFileID then FS_OpenFileFast
+0x020651bc FS_OpenFileFast           # command 6 (OPENFILEFAST)
+0x02065238 FS_OpenFileDirect         # command 7 (OPENFILEDIRECT); the overlay table reader uses it
+0x02065290 FS_ConvertPathToFileID    # FS_InitFile on a local file, FSi_FindPath
+0x020652d4 FSi_ReadFileCore          # command 0 (READFILE), waits when not async
+0x0206535c FSi_FindPath              # command 4 (FINDPATH), current directory
+0x020654bc FS_InitFile
+# FS_rom.c (reversed)
+0x020654e4 FS_IsAvailable            # tests the init flag
+0x020654f4 FS_Init                   # sets the flag, calls FSi_InitRom
+0x020655a4 FS_TryLoadTable           # ROM archive, FS_LoadArchiveTables
+0x020655c4 FS_SetDefaultDMA          # swaps the default DMA channel
+0x02065618 FSi_InitRom               # locks the cartridge, reads the ROM header, registers "rom"
+# FS_archive.c
+0x02064e78 FS_FindArchive            # walks the archive list comparing packed names
+0x020648a8 FS_RegisterArchiveName    # FS_FindArchive first, then links the archive in
+# FS_overlay.c (reversed)
+0x02065a4c FS_StartOverlay           # digest check, clears bss, flushes, runs static initialisers
+0x02065b6c FSi_CompareDigest
+0x02065c10 FS_LoadOverlayImageAsync  # FS_OpenFileFast on the overlay's file, FS_ReadFileAsync
+0x02065ca8 FS_LoadOverlayInfo        # copies from the preloaded overlay table, else FSi_LoadOverlayInfoCore
+0x02065dbc FSi_LoadOverlayInfoCore   # FS_OpenFileDirect on the overlay table, FS_ReadFile
+0x02065ecc FS_GetOverlayFileID
+0x02065ef4 FS_ClearOverlayImage      # invalidates caches, zero-fills
+0x02065f38 FSi_GetOverlayBinarySize
+# C runtime soft float (single precision, r0/r1). DoS's runtime is older than pokediamond's: closest routine
+# by instruction similarity, checked against what each one computes.
+0x020736e0 _fadd                     # shared add/sub core, op code 1; closest to pokediamond's add/sub
+0x020746b8 _fdiv                     # mantissa compare-and-shift loop; 0.67 to _fdiv
+0x02074da8 _ffix                     # float to int: 0x9e - exponent shift, sign applied
+0x02074ea4 _fflt                     # int to float: clz, exponent 0x9e - shift
+0x02074fec _fmul                     # umull of the mantissas; 0.65 to _fmul
+0x020754d8 _fsub                     # op code 2; 0.73 to _fsub
+# NNS_FND_frameheap.c (reversed)
+0x02050160 NNS_FndAllocFromFrmHeapEx # 0.97 to pokediamond's
+0x020501a4 NNS_FndDestroyFrmHeap     # between Alloc and Create in the reversed order
+0x020501b0 NNS_FndCreateFrmHeapEx    # 0.94 to pokediamond's
+# From the game's save code (0x02011f98: take a lock ID, identify the backup, lock it), read by hand (M6)
+0x0205ed40 OS_GetLockID              # first free bit of two words by CLZ, + 0x40 / 0x60; -3 when none is left (M1 had OS_TryLockCartridge)
+0x0205ed98 OS_ReleaseLockID          # sets the bit again
+0x02067d60 CARD_IsAvailable          # card work flags != 0; CARD_Init is called when 0 (M1 had RTCi_ConvertTimeToSecond)
+0x02067d7c CARD_WaitBackupAsync      # sleeps while busy (flag 4), returns result == success
+0x02067dd8 CARD_Enable               # stores the enable word
+0x02067de8 CARD_CheckEnabled         # OS_Terminate unless CARD_IsEnabled
+0x02067e14 CARD_IsEnabled            # reads the enable word (M1 had CARD_GetResultCode)
+
+# WM (checked 2026-12-22): each request calls WMi_SetCallbackTable(id, callback) and WMi_SendCommand(id, ...) with
+# the SDK's command id (WM_Reset 1 and WM_PowerOff 6 as named before). The id names the function
+0x020695f4 WMi_SendCommand           # called by every request below with its command id in r0
+0x02069e44 WM_StartConnect           # id 12 START_CONNECT (SDK 2.0's two-argument form)
+0x02069f5c WM_StartScan              # id 10 START_SCAN
+0x0206a060 WM_StartParent            # id 8 START_PARENT (libalign had it as WM_EndParent; DoS has no END_PARENT)
+0x0206a530 WM_StartMP                # id 14 START_MP
+0x0206a384 WM_SetMPDataToPortEx      # id 15 SET_MP_DATA
+0x0206af50 WM_MeasureChannel         # id 30 MEASURE_CHANNEL
+0x02069760 WM_Finish                # checks initialized and idle, then clears the work pointer and the initialized flag; the game calls it once the status is READY
+0x02069de8 WM_SetPortCallback        # 3 arguments: callback and argument stored per port at work+0xC0/+0x100 (was WM_SetIndCallback)

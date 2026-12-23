@@ -1,0 +1,2093 @@
+diff --git a/host/crash.c b/host/crash.c
+index 5523ea7..51778a2 100644
+--- a/host/crash.c
++++ b/host/crash.c
+@@ -129,11 +129,35 @@ static void PrintBacktrace(void) {
+     }
+ }
+ 
++#if defined(__arm__)
++// dos-mister: names an address in the host or the module, or says it is the game's own ARM code
++static void Where(const char *label, unsigned long address) {
++    Dl_info where;
++    if (address >= 0x01ff0000ul && address < 0x03000000ul) {
++        fprintf(stderr, "  %s %08lx: the game's code\n", label, address);
++    } else if (dladdr((void *)address, &where) && where.dli_fname != NULL) {
++        fprintf(stderr, "  %s %08lx: %s %s+0x%lx\n", label, address, where.dli_fname,
++                where.dli_sname != NULL ? where.dli_sname : "?",
++                (unsigned long)(address - (uintptr_t)(where.dli_saddr != NULL ? where.dli_saddr : where.dli_fbase)));
++    }
++}
++#endif
++
++#if defined(DOS_MISTER)
++bool dos_gx_ports_fault(uintptr_t address, void *context);
++#endif
++
+ static void Report(int signal, siginfo_t *info, void *context) {
+     // A VRAM access under a mapping still to be applied is no crash: applying it lets the access go ahead
+     if (signal == SIGSEGV && pc_vram_handle_fault((uintptr_t)info->si_addr)) {
+         return;
+     }
++#if defined(DOS_MISTER)
++    // The game's own ARM code reaching the 3D engine's ports (port/nsp_mister/gx_ports.c)
++    if (signal == SIGSEGV && dos_gx_ports_fault((uintptr_t)info->si_addr, context)) {
++        return;
++    }
++#endif
+ #if defined(HAS_DIVIDE_BY_ZERO)
+     if (signal == SIGFPE && info->si_code == FPE_INTDIV && DivideByZero(context)) {
+         return;
+@@ -141,6 +165,50 @@ static void Report(int signal, siginfo_t *info, void *context) {
+ #endif
+     fprintf(stderr, "Crashed with signal %d (%s) at address %p. Backtrace, as object+offset:\n", signal,
+             strsignal(signal), info->si_addr);
++#if defined(__arm__)
++    // dos-mister: the game's own ARM code runs at its DS addresses, which the backtrace cannot name
++    {
++        const mcontext_t *m = &((const ucontext_t *)context)->uc_mcontext;
++        fprintf(stderr, "  pc %08lx lr %08lx sp %08lx cpsr %08lx r0 %08lx r1 %08lx r2 %08lx r3 %08lx\n", m->arm_pc,
++                m->arm_lr, m->arm_sp, m->arm_cpsr, m->arm_r0, m->arm_r1, m->arm_r2, m->arm_r3);
++        // The words on the stack that point into the game's code, newest first: the calls it came through when the
++        // link register no longer says
++        fprintf(stderr, "  r4 %08lx r5 %08lx r6 %08lx r7 %08lx r8 %08lx r9 %08lx r10 %08lx fp %08lx ip %08lx\n", m->arm_r4,
++                m->arm_r5, m->arm_r6, m->arm_r7, m->arm_r8, m->arm_r9, m->arm_r10, m->arm_fp, m->arm_ip);
++        fprintf(stderr, "  below sp:");
++        for (long i = -24; i < 0; i++) {
++            fprintf(stderr, " %08lx", ((const unsigned long *)m->arm_sp)[i]);
++        }
++        fprintf(stderr, "\n");
++        fprintf(stderr, "  code addresses below sp (offset from sp):");
++        for (long i = -256; i < 0; i++) {
++            unsigned long word = ((const unsigned long *)m->arm_sp)[i];
++            Dl_info info;
++            if (word >= 0x01ff8000ul && word < 0x02400000ul) {
++                fprintf(stderr, " %08lx@%ld", word, i * 4);
++            } else if (word > 0x10000ul && dladdr((void *)word, &info) && info.dli_sname != NULL &&
++                       word - (unsigned long)info.dli_saddr < 0x2000) {
++                fprintf(stderr, " %s+%lx@%ld", info.dli_sname, word - (unsigned long)info.dli_saddr, i * 4);
++            }
++        }
++        fprintf(stderr, "\n");
++        fprintf(stderr, "  game code addresses on the stack:");
++        for (unsigned long i = 0; i < 160; i++) {
++            unsigned long word = ((const unsigned long *)m->arm_sp)[i];
++            if (word >= 0x01ff8000ul && word < 0x02400000ul) {
++                fprintf(stderr, " %08lx@%lu", word, i * 4);
++            } else {
++                Dl_info info;
++                if (word > 0x10000ul && dladdr((void *)word, &info) && info.dli_sname != NULL) {
++                    fprintf(stderr, " %s+%lx@%lu", info.dli_sname, word - (unsigned long)info.dli_saddr, i * 4);
++                }
++            }
++        }
++        fprintf(stderr, "\n");
++        Where("pc", m->arm_pc);
++        Where("lr", m->arm_lr);
++    }
++#endif
+     PrintBacktrace();
+     pc_lcd_report(stderr);
+     _exit(128 + signal);
+@@ -148,15 +216,72 @@ static void Report(int signal, siginfo_t *info, void *context) {
+ 
+ // SIGUSR1 asks the host to stop, as a playtest's watchdog does with a game that hangs or makes no progress. It is no
+ // crash: the backtrace shows where the main thread, which runs the game, was when it was stopped
++#if defined(__arm__)
++unsigned long pc_fiber_saved_sp(unsigned int fiber);
++
++// dos-mister: the return addresses on a stack, newest first, in the game's code and the module
++static void Calls(const char *label, unsigned long sp) {
++    fprintf(stderr, "  %s:", label);
++    // Up to the end of the page the stack goes on in, as a new thread's starts at its stack's very top
++    int words = (int)((4096 - (sp & 4095)) / 4) + 512;
++    for (int i = 0, shown = 0; i < words && shown < 60; i++) {
++        unsigned long word = ((const unsigned long *)sp)[i];
++        Dl_info where;
++        if (word >= 0x01ff8000ul && word < 0x02400000ul) {
++            fprintf(stderr, " %08lx", word);
++            shown++;
++        } else if (word > 0x20000000ul && dladdr((void *)word, &where) && where.dli_sname != NULL &&
++                   word - (unsigned long)where.dli_saddr < 0x4000) {
++            fprintf(stderr, " %s+%lx", where.dli_sname, word - (unsigned long)where.dli_saddr);
++            shown++;
++        }
++    }
++    fprintf(stderr, "\n");
++}
++#endif
++
+ static void Stop(int signal, siginfo_t *info, void *context) {
+     (void)info;
+-    (void)context;
+     if (!pthread_equal(pthread_self(), sMainThread)) {
+         pthread_kill(sMainThread, signal);
+         return;
+     }
+     fprintf(stderr, "Stopped on request (signal %d, %s). Where the game was, as object+offset:\n", signal,
+             strsignal(signal));
++#if defined(__arm__)
++    {
++        const mcontext_t *m = &((const ucontext_t *)context)->uc_mcontext;
++        fprintf(stderr, "  pc %08lx lr %08lx sp %08lx cpsr %08lx r0 %08lx r1 %08lx r2 %08lx r3 %08lx\n", m->arm_pc,
++                m->arm_lr, m->arm_sp, m->arm_cpsr, m->arm_r0, m->arm_r1, m->arm_r2, m->arm_r3);
++        Where("pc", m->arm_pc);
++        Where("lr", m->arm_lr);
++        // dos-mister: the calls this thread is in, and the saved stack of each of the game's other threads
++        // (NitroSDK 2.0: OSi_ThreadInfo.list, OSThread: context, state, next, id, priority)
++        Calls("this thread", m->arm_sp);
++        for (unsigned int fiber = 1; fiber <= 64; fiber++) {
++            unsigned long saved = pc_fiber_saved_sp(fiber);
++            if (saved != 0) {
++                char name[32];
++                snprintf(name, sizeof(name), "fiber %u", fiber);
++                Calls(name, saved);
++            }
++        }
++        const unsigned long *thread = *(const unsigned long *const *)(0x0219a8c0ul + 0xc);
++        for (int i = 0; i < 16 && (unsigned long)thread >= 0x02000000ul && (unsigned long)thread < 0x02800000ul; i++) {
++            fprintf(stderr, "  OSThread %08lx:", (unsigned long)thread);
++            for (int w = 0; w < 48; w++) {
++                fprintf(stderr, " %lx", thread[w]);
++            }
++            fprintf(stderr, "\n");
++            thread = (const unsigned long *)thread[0x68 / 4];
++        }
++        fprintf(stderr, "  DISPCNT %08x %08x bright %04x %04x IME %x KEYINPUT %04x XY %04x IPCSYNC %04x IPCFIFO %04x\n",
++                *(volatile unsigned *)0x04000000, *(volatile unsigned *)0x04001000, *(volatile unsigned short *)0x0400006c,
++                *(volatile unsigned short *)0x0400106c, *(volatile unsigned *)0x04000208,
++                *(volatile unsigned short *)0x04000130, *(volatile unsigned short *)0x027fffa8,
++                *(volatile unsigned short *)0x04000180, *(volatile unsigned short *)0x04000184);
++    }
++#endif
+     PrintBacktrace();
+     pc_lcd_report(stderr);
+     _exit(128 + signal);
+diff --git a/host/divider.c b/host/divider.c
+index c787427..fc6b15a 100644
+--- a/host/divider.c
++++ b/host/divider.c
+@@ -15,6 +15,35 @@
+ #define DIVCNT_DIV_BY_ZERO 0x4000
+ #define SQRTCNT_64BIT 1
+ 
++// dos-mister: 64 bits by 64 without the runtime's bit-by-bit division, which the Cortex-A9 would need. A quotient in
++// double is at most one off below 2^50 or so, which the remainder shows; larger ones take the long way
++static void DivideSigned(int64_t numer, int64_t denom, int64_t *quotient, int64_t *remainder) {
++    double estimate = (double)numer / (double)denom;
++
++    if (estimate < 1e15 && estimate > -1e15) {
++        int64_t q = (int64_t)estimate;
++        uint64_t size = denom < 0 ? 0 - (uint64_t)denom : (uint64_t)denom;
++        int64_t r = (int64_t)((uint64_t)numer - (uint64_t)q * (uint64_t)denom);
++        // The remainder has the numerator's sign and is smaller than the denominator
++        int64_t up = (denom < 0) == (numer < 0) ? 1 : -1;
++        uint64_t rest = numer < 0 ? 0 - (uint64_t)r : (uint64_t)r;
++        if ((int64_t)rest < 0) {
++            q -= up;
++            rest += size;
++        } else if (rest >= size) {
++            q += up;
++            rest -= size;
++        }
++        if (rest < size) {
++            *quotient = q;
++            *remainder = numer < 0 ? -(int64_t)rest : (int64_t)rest;
++            return;
++        }
++    }
++    *quotient = numer / denom;
++    *remainder = numer % denom;
++}
++
+ // Division as the DS does it: 32 by 32, 64 by 32 or 64 by 64 bits by DIVCNT's mode. Dividing by zero gives a quotient
+ // of 1 against the numerator's sign and the numerator as the remainder, and sets DIVCNT's flag. The quotient of the
+ // smallest number by -1 overflows to that number, which the 32-bit mode leaves unextended
+@@ -22,13 +51,23 @@ static void Divide(void) {
+     int mode = *REG_DIVCNT & DIVCNT_MODE_MASK;
+     int64_t numer = *REG_DIV_NUMER;
+     int64_t denom = *REG_DIV_DENOM;
+-    int64_t quotient;
+-    int64_t remainder;
++    static int lastMode = -1;
++    static int64_t lastNumer, lastDenom, quotient, remainder;
+     uint16_t cnt = *REG_DIVCNT & ~DIVCNT_DIV_BY_ZERO;
+ 
+     if (denom == 0) {
+         cnt |= DIVCNT_DIV_BY_ZERO;
+     }
++    // A result is read in several accesses, each of which comes here
++    if (mode == lastMode && numer == lastNumer && denom == lastDenom) {
++        *REG_DIV_RESULT = quotient;
++        *REG_DIVREM_RESULT = remainder;
++        *REG_DIVCNT = cnt;
++        return;
++    }
++    lastMode = mode;
++    lastNumer = numer;
++    lastDenom = denom;
+     if (mode == 0) {
+         int32_t n = (int32_t)numer;
+         int32_t d = (int32_t)denom;
+@@ -51,8 +90,7 @@ static void Divide(void) {
+             quotient = INT64_MIN;
+             remainder = 0;
+         } else {
+-            quotient = numer / d;
+-            remainder = numer % d;
++            DivideSigned(numer, d, &quotient, &remainder);
+         }
+     }
+     *REG_DIV_RESULT = quotient;
+@@ -62,8 +100,14 @@ static void Divide(void) {
+ 
+ static void SquareRoot(void) {
+     uint64_t value = (*REG_SQRTCNT & SQRTCNT_64BIT) ? *REG_SQRT_PARAM : (uint32_t)*REG_SQRT_PARAM;
++    static uint64_t lastValue, lastRoot;
+     uint64_t root = 0;
+ 
++    if (value == lastValue) {
++        *REG_SQRT_RESULT = (uint32_t)lastRoot;
++        return;
++    }
++    lastValue = value;
+     for (uint64_t bit = 1ULL << 62; bit != 0; bit >>= 2) {
+         if (value >= root + bit) {
+             value -= root + bit;
+@@ -72,6 +116,7 @@ static void SquareRoot(void) {
+             root >>= 1;
+         }
+     }
++    lastRoot = root;
+     *REG_SQRT_RESULT = (uint32_t)root;
+ }
+ 
+diff --git a/host/dma.c b/host/dma.c
+index 9b08912..4bce0b9 100644
+--- a/host/dma.c
++++ b/host/dma.c
+@@ -55,6 +55,9 @@ typedef struct Channel {
+ } Channel;
+ 
+ static Channel sChannels[4];
++// dos-mister: whether a channel may have been enabled at the last look. While none was, a look at the four control
++// registers is enough (port/nsp_mister/gx_ports.c)
++bool pc_dma_any;
+ 
+ void pc_dma_reset(void) {
+     SDL_zeroa(sChannels);
+@@ -68,6 +71,11 @@ void pc_dma_set_addresses(unsigned int channel, uintptr_t src, uintptr_t dest) {
+     }
+ }
+ 
++// dos-mister: DoS's ARM code names the 3D FIFO by its alias (port/nsp_mister/gx_ports.h, DOS_GX_ALIAS)
++static uint32_t Dest(uint32_t address) {
++    return address >= 0x0b000400u && address < 0x0b000600u ? address - 0x07000000u : address;
++}
++
+ static void *BusPointer(const Channel *channel, uintptr_t address, uint32_t unit) {
+     return channel->full ? pc_memmap_bus_pointer(address, unit) : pc_memmap_register_pointer((uint32_t)address, unit);
+ }
+@@ -96,6 +104,15 @@ static void Run(int channel, uint32_t cnt) {
+     if (count == 0) {
+         count = CNT_COUNT_MASK + 1;
+     }
++    // dos-mister: a command list from memory, the usual transfer to the 3D engine, without finding each word's place
++    if (unit == 4 && dest >= GX_FIFO_FIRST && dest < GX_FIFO_END && destStep == 0 && srcStep == 4 && !(src & 3) &&
++        BusPointer(state, src, count * 4) == (void *)src) {
++        for (uint32_t i = 0; i < count; i++) {
++            pc_gpu3d_fifo_write(((const volatile uint32_t *)src)[i]);
++        }
++        src += count * 4;
++        count = 0;
++    }
+     // What the bus cannot reach reads as 0 and ignores writes
+     for (uint32_t i = 0; i < count; i++) {
+         void *from = BusPointer(state, src, unit);
+@@ -120,7 +137,7 @@ static void Run(int channel, uint32_t cnt) {
+     }
+     state->src = src;
+     if (CNT_DEST_CONTROL(cnt) == CONTROL_INCREMENT_RELOAD) {
+-        dest = state->full ? state->reloadDest : regs[1];
++        dest = state->full ? state->reloadDest : Dest(regs[1]);
+     }
+     state->dest = dest;
+     // A transfer that waits for a moment of the display stays enabled if it repeats
+@@ -147,10 +164,11 @@ static bool Enabled(int channel) {
+     }
+     if (!state->enabled) {
+         state->enabled = true;
++        pc_dma_any = true;
+         state->full =
+             state->pending && regs[0] == (uint32_t)state->pendingSrc && regs[1] == (uint32_t)state->pendingDest;
+         state->src = state->full ? state->pendingSrc : regs[0];
+-        state->dest = state->full ? state->pendingDest : regs[1];
++        state->dest = state->full ? state->pendingDest : Dest(regs[1]);
+         state->reloadDest = state->dest;
+         state->pending = false;
+     }
+@@ -185,6 +203,13 @@ void pc_dma_display_fifo_line(void) {
+ }
+ 
+ void pc_dma_run_pending(void) {
++    if (!((DMA_REGS(0)[2] | DMA_REGS(1)[2] | DMA_REGS(2)[2] | DMA_REGS(3)[2]) & CNT_ENABLE)) {
++        for (int channel = 0; channel < 4 && pc_dma_any; channel++) {
++            sChannels[channel].enabled = false;
++        }
++        pc_dma_any = false;
++        return;
++    }
+     for (int channel = 0; channel < 4; channel++) {
+         if (!Enabled(channel)) {
+             continue;
+diff --git a/host/fiber.c b/host/fiber.c
+index 18084a3..805bfbc 100644
+--- a/host/fiber.c
++++ b/host/fiber.c
+@@ -193,3 +193,13 @@ bool pc_fiber_stack(uintptr_t address, uintptr_t *low, uintptr_t *high) {
+ unsigned int pc_fiber_current(void) {
+     return sCurrent;
+ }
++
++#if defined(__arm__)
++// dos-mister: where a fiber that isn't running left its stack, or 0, for the report of a stopped game (crash.c)
++unsigned long pc_fiber_saved_sp(unsigned int fiber) {
++    if (fiber < 1 || fiber > FIBER_COUNT || !sFibers[fiber - 1].used || fiber == sCurrent) {
++        return 0;
++    }
++    return sFibers[fiber - 1].context.uc_mcontext.arm_sp;
++}
++#endif
+diff --git a/host/gpu2d.c b/host/gpu2d.c
+index bff9b57..cd67e5b 100644
+--- a/host/gpu2d.c
++++ b/host/gpu2d.c
+@@ -1692,6 +1692,11 @@ void pc_gpu2d_frame_start(void) {
+     }
+ }
+ 
++#if defined(DOS_MISTER)
++// dos-mister: the GPU draws this engine's screen after the frame's last line (port/nsp_mister/gpu_frame.c)
++bool dos_gpu_frame_has(int engine);
++#endif
++
+ void pc_gpu2d_render_line(int y) {
+     uint16_t powcnt = REG_POWCNT;
+     PcScreen screenA = ScreenA();
+@@ -1733,6 +1738,13 @@ void pc_gpu2d_render_line(int y) {
+             pc_gpu2d_interp_line(e, y, &info);
+             drawn.oam = pc_gpu2d_interp_oam(e, engine->oam);
+         }
++#if defined(DOS_MISTER)
++        if (dos_gpu_frame_has(e)) {
++            StepRef(engine, 2);
++            StepRef(engine, 3);
++            continue;
++        }
++#endif
+         if (on) {
+             DrawLine(&drawn, y, row, out);
+         } else {
+diff --git a/host/gpu3d.c b/host/gpu3d.c
+index a4eb51e..0495455 100644
+--- a/host/gpu3d.c
++++ b/host/gpu3d.c
+@@ -7,6 +7,9 @@
+ 
+ #include <SDL3/SDL.h>
+ #include <math.h>
++#if defined(__ARM_NEON)
++#include <arm_neon.h>
++#endif
+ 
+ #define FIFO_FIRST 0x04000400
+ #define PORTS_FIRST 0x04000440
+@@ -76,7 +79,10 @@ static bool sBoxTestInside;
+ static int sVertexRamCount;
+ 
+ // The polygons gathered since the last swap, and the ones the rendering engine has
+-static Gpu3dPolygonList sLists[2];
++// dos-mister: and one more that rests between the two, as the MiSTer's GPU is still given the last one while the next
++// is gathered (port/nsp_mister/gpu_frame.c)
++static Gpu3dPolygonList sLists[3];
++static Gpu3dPolygonList *sSpare = &sLists[2];
+ static Gpu3dPolygonList *sGathering = &sLists[0];
+ Gpu3dPolygonList *pc_gpu3d_rendered = &sLists[1];
+ static bool sSwapPending;
+@@ -95,6 +101,31 @@ static void Identity(Matrix *m) {
+ static Matrix Multiply(const Matrix *a, const Matrix *b) {
+     Matrix out;
+     for (int i = 0; i < 4; i++) {
++        // An identity's row, as translations and scales have, gives b's own
++        if (a->m[i][i] == ONE && (a->m[i][0] | a->m[i][1] | a->m[i][2] | a->m[i][3]) == ONE) {
++            bool only = true;
++            for (int k = 0; k < 4; k++) {
++                only &= k == i || a->m[i][k] == 0;
++            }
++            if (only) {
++                SDL_memcpy(out.m[i], b->m[i], sizeof(out.m[i]));
++                continue;
++            }
++        }
++#if defined(__ARM_NEON)
++        const int32x2_t a01 = vld1_s32(&a->m[i][0]), a23 = vld1_s32(&a->m[i][2]);
++        const int32x4_t b0 = vld1q_s32(b->m[0]), b1 = vld1q_s32(b->m[1]), b2 = vld1q_s32(b->m[2]),
++                        b3 = vld1q_s32(b->m[3]);
++        int64x2_t low = vmull_lane_s32(vget_low_s32(b0), a01, 0), high = vmull_lane_s32(vget_high_s32(b0), a01, 0);
++        low = vmlal_lane_s32(low, vget_low_s32(b1), a01, 1);
++        high = vmlal_lane_s32(high, vget_high_s32(b1), a01, 1);
++        low = vmlal_lane_s32(low, vget_low_s32(b2), a23, 0);
++        high = vmlal_lane_s32(high, vget_high_s32(b2), a23, 0);
++        low = vmlal_lane_s32(low, vget_low_s32(b3), a23, 1);
++        high = vmlal_lane_s32(high, vget_high_s32(b3), a23, 1);
++        vst1q_s32(out.m[i], vcombine_s32(vshrn_n_s64(low, 12), vshrn_n_s64(high, 12)));
++        continue;
++#endif
+         for (int j = 0; j < 4; j++) {
+             int64_t sum = 0;
+             for (int k = 0; k < 4; k++) {
+@@ -163,17 +194,31 @@ static void ResetEngine(void) {
+     sViewY2 = 191;
+     sBoxTestInside = false;
+     sVertexRamCount = 0;
+-    sLists[0].count = sLists[1].count = 0;
++    sLists[0].count = sLists[1].count = sLists[2].count = 0;
+     sLists[0].wideCaptures = sLists[1].wideCaptures = 0;
+     sSwapPending = false;
+     sSwapParam = 0;
+ }
+ 
++#if defined(DOS_MISTER)
++const Gpu3dRenderer *dos_nsp_mister_renderer(void);
++#endif
++
+ void pc_gpu3d_init(void) {
+     InitParamCounts();
+     ResetEngine();
+     pc_gpu3d_interp_init();
+-    sRenderer = pc_video_gpu() ? pc_gpu3d_gpu_init() : NULL;
++    // dos-mister: NITROSDK_PC_RENDERER=gl draws on a fixed-function OpenGL GPU (Pinedra on the MiSTer)
++    const char *dosRenderer = SDL_getenv("NITROSDK_PC_RENDERER");
++#if defined(DOS_MISTER)
++    // On the MiSTer the GPU draws whole frames, 2D and 3D (port/nsp_mister/gpu_frame.c)
++    if ((sRenderer = dos_nsp_mister_renderer()) != NULL) {
++        return;
++    }
++#endif
++    sRenderer = dosRenderer && SDL_strcmp(dosRenderer, "gl") == 0 ? pc_gpu3d_gl_init()
++                : pc_video_gpu()                                  ? pc_gpu3d_gpu_init()
++                                                                  : NULL;
+     if (sRenderer == NULL) {
+         pc_video_gpu_failed();
+         sRenderer = pc_gpu3d_software_init();
+@@ -342,6 +387,18 @@ static void Normal(uint32_t value) {
+     Light(value);
+ }
+ 
++// The same float as the conversion from 64 bits, by the processor's own instruction when 32 are enough
++static inline float ToFloat(int64_t value) {
++    if ((int32_t)value == value) {
++        return (float)(int32_t)value;
++    }
++    int32_t high = (int32_t)(value >> 32);
++    if (high < (1 << 20) && high >= -(1 << 20)) { // exact as a double, so rounded once
++        return (float)((double)high * 4294967296.0 + (double)(uint32_t)value);
++    }
++    return (float)value;
++}
++
+ // Clipping against one plane: inside where the coordinate's sign times it is at most w
+ // With wide, the left and right planes are GPU3D_WIDE_WIDTH / 256 times as far out, so that a wide frame shows more of
+ // the same view at its sides
+@@ -351,7 +408,7 @@ static int ClipPlane(ClipVertex *in, int count, ClipVertex *out, int axis, int s
+     int written = 0;
+     for (int i = 0; i < count; i++) {
+         ClipVertex *a = &in[i];
+-        ClipVertex *b = &in[(i + 1) % count];
++        ClipVertex *b = &in[i + 1 == count ? 0 : i + 1];
+         int64_t ca = axis == 0 ? a->x : axis == 1 ? a->y : a->z;
+         int64_t cb = axis == 0 ? b->x : axis == 1 ? b->y : b->z;
+         int64_t da = a->w * wScale - sign * ca * cScale;
+@@ -396,19 +453,25 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+     int viewX2 = state->viewport[2], viewY2 = state->viewport[3];
+ 
+     // A polygon that crosses the far plane is dropped unless its attributes keep it
+-    bool far = false;
++    bool far = false, crosses = false;
+     for (int i = 0; i < count; i++) {
+-        far |= vertices[i].z > vertices[i].w;
++        const Gpu3dClipVertex *v = &vertices[i];
++        far |= v->z > v->w;
++        crosses |= v->z > v->w || v->z < -v->w || v->x > v->w || v->x < -v->w || v->y > v->w || v->y < -v->w;
+     }
+     if (far && !(state->attr & 0x1000)) {
+         return;
+     }
+-    SDL_memcpy(buffers[0], vertices, sizeof(ClipVertex) * count);
+     int current = 0;
+     // Clipped for a wide frame when the viewport is the whole screen. A smaller viewport keeps its own edges
+     bool wide = list->wide && viewX1 == 0 && viewX2 == 255;
+     static const int planes[6][2] = {{2, -1}, {2, 1}, {0, -1}, {0, 1}, {1, -1}, {1, 1}};
+-    for (int p = 0; p < 6 && n > 0; p++) {
++    // Most polygons lie inside every plane, and come out of the clipping as they are
++    const bool clip = crosses || wide;
++    if (clip) {
++        SDL_memcpy(buffers[0], vertices, sizeof(ClipVertex) * count);
++    }
++    for (int p = 0; clip && p < 6 && n > 0; p++) {
+         n = ClipPlane(buffers[current], n, buffers[current ^ 1], planes[p][0], planes[p][1], wide);
+         current ^= 1;
+     }
+@@ -422,13 +485,13 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+     float width = (float)(viewX2 - viewX1 + 1);
+     float height = (float)(viewY2 - viewY1 + 1);
+     for (int i = 0; i < n; i++) {
+-        ClipVertex *c = &buffers[current][i];
++        const ClipVertex *c = clip ? &buffers[current][i] : &vertices[i];
+         Gpu3dVertex *v = &polygon->vertices[i];
+-        float w = c->w != 0 ? (float)c->w : 1;
+-        v->x = ((float)c->x / w + 1) * width / 2 + viewX1 + (list->wide ? GPU3D_WIDE_EXTRA : 0);
++        float w = c->w != 0 ? ToFloat(c->w) : 1;
++        v->x = (ToFloat(c->x) / w + 1) * width / 2 + viewX1 + (list->wide ? GPU3D_WIDE_EXTRA : 0);
+         // The viewport counts its lines from the bottom
+-        v->y = 191 - (((float)c->y / w + 1) * height / 2 + viewY1) + 1;
+-        v->z = ((float)c->z / w * 0x4000 + 0x3fff) * 0x200;
++        v->y = 191 - ((ToFloat(c->y) / w + 1) * height / 2 + viewY1) + 1;
++        v->z = (ToFloat(c->z) / w * 0x4000 + 0x3fff) * 0x200;
+         v->w = w / ONE;
+         v->r = c->r;
+         v->g = c->g;
+@@ -440,7 +503,7 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+     float area = 0;
+     for (int i = 0; i < n; i++) {
+         Gpu3dVertex *a = &polygon->vertices[i];
+-        Gpu3dVertex *b = &polygon->vertices[(i + 1) % n];
++        Gpu3dVertex *b = &polygon->vertices[i + 1 == n ? 0 : i + 1];
+         area += a->x * b->y - b->x * a->y;
+     }
+     bool front = area < 0;
+@@ -480,10 +543,25 @@ static void Vertex(void) {
+         sOutS = (int32_t)((x * m[0][0] + y * m[1][0] + z * m[2][0]) >> 24) + sTexS;
+         sOutT = (int32_t)((x * m[0][1] + y * m[1][1] + z * m[2][1]) >> 24) + sTexT;
+     }
++#if defined(__ARM_NEON)
++    const int32x2_t xy = vld1_s32(sVertex);
++    const int32x4_t m0 = vld1q_s32(clip->m[0]), m1 = vld1q_s32(clip->m[1]), m2 = vld1q_s32(clip->m[2]),
++                    m3 = vld1q_s32(clip->m[3]);
++    int64x2_t low = vshll_n_s32(vget_low_s32(m3), 12), high = vshll_n_s32(vget_high_s32(m3), 12);
++    low = vmlal_lane_s32(low, vget_low_s32(m0), xy, 0);
++    high = vmlal_lane_s32(high, vget_high_s32(m0), xy, 0);
++    low = vmlal_lane_s32(low, vget_low_s32(m1), xy, 1);
++    high = vmlal_lane_s32(high, vget_high_s32(m1), xy, 1);
++    low = vmlal_n_s32(low, vget_low_s32(m2), sVertex[2]);
++    high = vmlal_n_s32(high, vget_high_s32(m2), sVertex[2]);
++    vst1q_s64(&v.x, vshrq_n_s64(low, 12));
++    vst1q_s64(&v.z, vshrq_n_s64(high, 12));
++#else
+     v.x = (x * clip->m[0][0] + y * clip->m[1][0] + z * clip->m[2][0] + ONE * (int64_t)clip->m[3][0]) >> 12;
+     v.y = (x * clip->m[0][1] + y * clip->m[1][1] + z * clip->m[2][1] + ONE * (int64_t)clip->m[3][1]) >> 12;
+     v.z = (x * clip->m[0][2] + y * clip->m[1][2] + z * clip->m[2][2] + ONE * (int64_t)clip->m[3][2]) >> 12;
+     v.w = (x * clip->m[0][3] + y * clip->m[1][3] + z * clip->m[2][3] + ONE * (int64_t)clip->m[3][3]) >> 12;
++#endif
+     v.r = sR;
+     v.g = sG;
+     v.b = sB;
+@@ -870,6 +948,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
+     Parameter(word);
+ }
+ 
++// dos-mister: a store to a command port, as the storage pc_gpu3d_register_access gives and the flush after it do it
++// together (port/nsp_mister/gx_ports.c)
++void pc_gpu3d_port_write(uintptr_t addr, uint32_t word) {
++    pc_gpu3d_flush();
++    if (addr < PORTS_FIRST) {
++        pc_gpu3d_fifo_write(word);
++    } else {
++        PortWrite(addr, word);
++    }
++}
++
+ void pc_gpu3d_flush(void) {
+     if (!sSlotPending) {
+         return;
+@@ -947,6 +1036,10 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
+         sSlotPending = false;
+         return sSlotAddr;
+     }
++    // dos-mister: DoS's ARM code gives the SDK's copies the 3D ports by their alias (port/nsp_mister/gx_ports.h)
++    if ((uintptr_t)storage >= 0x0b000000u && (uintptr_t)storage < 0x0b001000u) {
++        return (uintptr_t)storage - 0x07000000u;
++    }
+     return (uintptr_t)storage;
+ }
+ 
+@@ -979,7 +1072,8 @@ void pc_gpu3d_vblank(void) {
+     sGathering->manualSort = (sSwapParam & 1) != 0;
+     sGathering->wBuffer = (sSwapParam & 2) != 0;
+     Gpu3dPolygonList *done = sGathering;
+-    sGathering = pc_gpu3d_rendered;
++    sGathering = sSpare;
++    sSpare = pc_gpu3d_rendered;
+     pc_gpu3d_rendered = done;
+     sGathering->count = 0;
+     sGathering->wide = pc_layout_wide();
+diff --git a/host/gpu3d_internal.h b/host/gpu3d_internal.h
+index 9c86e5c..c0f6804 100644
+--- a/host/gpu3d_internal.h
++++ b/host/gpu3d_internal.h
+@@ -135,6 +135,8 @@ void pc_gpu3d_interp_cut(bool swapPending);
+ const Gpu3dRenderer *pc_gpu3d_software_init(void);
+ // NULL where the GPU cannot render
+ const Gpu3dRenderer *pc_gpu3d_gpu_init(void);
++// dos-mister: the fixed-function OpenGL renderer (port/gl3d/gpu3d_gl.c), NULL where no GL context opens
++const Gpu3dRenderer *pc_gpu3d_gl_init(void);
+ // The GPU's frame that finish waited for: premultiplied at its scale, and at the DS's size with its 5-bit alpha over
+ // 31, and its width in the DS's pixels. A wide frame's DS-sized picture is its middle 256 columns. False when there is
+ // none
+diff --git a/host/gpu3d_render.c b/host/gpu3d_render.c
+index 9be6c75..c9d3492 100644
+--- a/host/gpu3d_render.c
++++ b/host/gpu3d_render.c
+@@ -69,6 +69,8 @@ typedef struct Pixel {
+ } Pixel;
+ 
+ static Pixel sFrame[HEIGHT][WIDTH];
++// dos-mister: the rows the polygons are drawn into now, one strip of the frame at a time (Render)
++static int sRowMin = 0, sRowMax = HEIGHT - 1;
+ static uint32_t sOutput[HEIGHT][WIDTH];
+ // Copies of what the rendering reads, taken when it begins, so that it can run on its own thread while the game goes
+ // on to its next frame, as the DS's rendering engine runs beside its processors
+@@ -389,16 +391,10 @@ static bool Passes(const Gpu3dPolygon *polygon, Pixel *pixel, float depth) {
+     return passes;
+ }
+ 
+-// A polygon's pixel that Passes let through
+-static void Plot(const Gpu3dPolygon *polygon, const Texture *texture, Pixel *pixel, float depth, float coverage,
+-                 bool outline, float r, float g, float b, float s, float t) {
++// A shaded pixel of a polygon that Passes let through
++static inline void PlotColor(const Gpu3dPolygon *polygon, Pixel *pixel, float depth, float coverage, bool outline,
++                             uint16_t color, int alpha) {
+     uint32_t attr = polygon->attr;
+-    uint16_t color;
+-    int alpha;
+-
+-    if (!Shade(polygon, texture, r, g, b, s, t, &color, &alpha)) {
+-        return;
+-    }
+     bool translucent = alpha < 31;
+     if (translucent) {
+         // A translucent polygon does not draw over translucent pixels of its own ID
+@@ -436,6 +432,18 @@ static void Plot(const Gpu3dPolygon *polygon, const Texture *texture, Pixel *pix
+     pixel->alpha = (uint8_t)alpha;
+ }
+ 
++// A polygon's pixel that Passes let through
++static void Plot(const Gpu3dPolygon *polygon, const Texture *texture, Pixel *pixel, float depth, float coverage,
++                 bool outline, float r, float g, float b, float s, float t) {
++    uint16_t color;
++    int alpha;
++
++    if (!Shade(polygon, texture, r, g, b, s, t, &color, &alpha)) {
++        return;
++    }
++    PlotColor(polygon, pixel, depth, coverage, outline, color, alpha);
++}
++
+ static float Edge(const Gpu3dVertex *a, const Gpu3dVertex *b, float x, float y) {
+     return (b->x - a->x) * (y - a->y) - (b->y - a->y) * (x - a->x);
+ }
+@@ -466,6 +474,9 @@ static void Triangle(const Gpu3dPolygon *polygon, const Texture *texture, const
+     int maxX = CeilInFrame(SDL_clamp(right, 0.0f, WIDTH - 1.0f));
+     int minY = (int)SDL_clamp(top, 0.0f, HEIGHT - 1.0f);
+     int maxY = CeilInFrame(SDL_clamp(bottom, 0.0f, HEIGHT - 1.0f));
++    if (minY < sRowMin) minY = sRowMin;
++    if (maxY > sRowMax) maxY = sRowMax;
++    if (minY > maxY) return;
+     float iw0 = 1 / v0->w, iw1 = 1 / v1->w, iw2 = 1 / v2->w;
+     bool own0 = OwnsEdge(v1, v2, area), own1 = OwnsEdge(v2, v0, area), own2 = OwnsEdge(v0, v1, area);
+     float inverseArea = 1 / area;
+@@ -564,9 +575,207 @@ static void Triangle(const Gpu3dPolygon *polygon, const Texture *texture, const
+     }
+ }
+ 
++// dos-mister fast path: a quad that is a screen-aligned rectangle with one depth, one w, one color, and texture
++// coordinates that follow the axes (s along x, t along y), as sprites drawn in 3D are. It covers the pixels the two
++// fan triangles cover (top-left rule: left and top edges are the rectangle's own), with the same depth, color and
++// texture coordinates, without per-pixel edge functions or perspective divisions. NITRO_FASTRECT=0 turns it off.
++static int sFastRect = -1;
++// dos-mister: fast-path pixels per stage, summed: tested, failed depth, transparent texel, plotted; rects; other polys
++unsigned long long g_dos_render_count[6];
++
++static float AxisDistance(const Gpu3dVertex *a, const Gpu3dVertex *b, float px, float py) {
++    return a->x == b->x ? fabsf(px - a->x) : fabsf(py - a->y);
++}
++
++// Shaded colors of a paletted texture for one vertex color in modulate mode: the palette's colors, each channel
++// modulated as Shade does. Cached per frame by palette address, format and color (palettes are copied per frame)
++typedef struct PaletteLut {
++    uint32_t palette;
++    int format;
++    int r, g, b;
++    uint32_t frame;
++    uint16_t color[256];
++} PaletteLut;
++static PaletteLut sLuts[32];
++static uint32_t sLutFrame = 1;
++static int sLutNext;
++
++static const uint16_t *ShadedPalette(const Texture *texture, int vr, int vg, int vb) {
++    for (int i = 0; i < 32; i++) {
++        const PaletteLut *l = &sLuts[i];
++        if (l->frame == sLutFrame && l->palette == texture->palette && l->format == texture->format && l->r == vr &&
++            l->g == vg && l->b == vb) {
++            return l->color;
++        }
++    }
++    PaletteLut *l = &sLuts[sLutNext];
++    sLutNext = (sLutNext + 1) & 31;
++    l->palette = texture->palette;
++    l->format = texture->format;
++    l->r = vr; l->g = vg; l->b = vb;
++    l->frame = sLutFrame;
++    int count = texture->format == 3 ? 16 : 256;
++    for (int index = 0; index < count; index++) {
++        uint16_t c = PaletteColor(texture->palette + index * 2);
++        l->color[index] = (uint16_t)(Modulate(c & 31, vr) | Modulate((c >> 5) & 31, vg) << 5 |
++                                     Modulate((c >> 10) & 31, vb) << 10);
++    }
++    return l->color;
++}
++
++static bool FastRect(const Gpu3dPolygon *polygon, const Texture *texture, bool wBuffer) {
++    if (polygon->vertexCount != 4) return false;
++    const Gpu3dVertex *v = polygon->vertices;
++    for (int k = 0; k < 4; k++) {
++        const Gpu3dVertex *a = &v[k], *b = &v[(k + 1) & 3];
++        if (a->x != b->x && a->y != b->y) return false;
++        if (a->x == b->x && a->y == b->y) return false;
++        if (a->x == b->x && a->s != b->s) return false;
++        if (a->y == b->y && a->t != b->t) return false;
++        if (b->z != v[0].z || b->w != v[0].w || b->r != v[0].r || b->g != v[0].g || b->b != v[0].b) return false;
++        if (!isfinite(a->x) || !isfinite(a->y)) return false;
++    }
++    float L = v[0].x, R = v[0].x, T = v[0].y, B = v[0].y;
++    float sL = v[0].s, sR = v[0].s, tT = v[0].t, tB = v[0].t;
++    for (int k = 1; k < 4; k++) {
++        if (v[k].x < L) { L = v[k].x; sL = v[k].s; }
++        if (v[k].x > R) { R = v[k].x; sR = v[k].s; }
++        if (v[k].y < T) { T = v[k].y; tT = v[k].t; }
++        if (v[k].y > B) { B = v[k].y; tB = v[k].t; }
++    }
++    if (!(R > L && B > T)) return false;
++    // Pixel centers with L <= x + 0.5 < R and T <= y + 0.5 < B, within the frame
++    int minX = (int)ceilf(L - 0.5f), maxX = (int)ceilf(R - 0.5f) - 1;
++    int minY = (int)ceilf(T - 0.5f), maxY = (int)ceilf(B - 0.5f) - 1;
++    if (minX < 0) minX = 0;
++    if (minY < 0) minY = 0;
++    if (maxX > WIDTH - 1) maxX = WIDTH - 1;
++    if (maxY > HEIGHT - 1) maxY = HEIGHT - 1;
++    if (minY < sRowMin) minY = sRowMin;
++    if (maxY > sRowMax) maxY = sRowMax;
++    if (minX > maxX || minY > maxY) return true;
++    const float depth = wBuffer ? v[0].w : v[0].z;
++    const float ds = (sR - sL) / (R - L), dt = (tB - tT) / (B - T);
++    const float r = v[0].r, g = v[0].g, b = v[0].b;
++    // The two triangles of the fan, for edge pixels: (v0, v1, v2) with outer edges v0-v1 and v1-v2, and (v0, v2, v3)
++    // with outer edges v2-v3 and v3-v0; the diagonal v0-v2 is owned by one of them
++    const float area1 = Edge(&v[0], &v[1], v[2].x, v[2].y), area2 = Edge(&v[0], &v[2], v[3].x, v[3].y);
++    // Modulate mode with a paletted texture and no alpha test, as Shade works it out: the texel's palette color
++    // modulated by the vertex color, alpha the polygon's (texel alpha 31), nothing where color 0 is transparent
++    const uint32_t attr = polygon->attr;
++    const bool simple = texture->textured && ATTR_MODE(attr) == 0 && (texture->format == 3 || texture->format == 4) &&
++                        !(REG_DISP3DCNT & DISP3DCNT_ALPHA_TEST);
++    const uint16_t *lut = simple ? ShadedPalette(texture, (int)r, (int)g, (int)b) : NULL;
++    const int alpha = ATTR_ALPHA(attr) == 0 ? 31 : ATTR_ALPHA(attr);
++    const int width = texture->width, height = texture->height;
++    // The tight loop: texels one apiece along the row (s steps by exactly 1 or -1, so each pixel's texel is the
++    // first's plus its count, and no wrap is needed while they all lie in the texture), a plain depth test
++    const bool tight = simple && (ds == 1.0f || ds == -1.0f) && !(attr & ATTR_DEPTH_EQUAL) &&
++                       ATTR_MODE(attr) != MODE_SHADOW && !(REG_DISP3DCNT & DISP3DCNT_FOG);
++    const int step = ds > 0 ? 1 : -1;
++    const int txFirst = tight ? FloorInt(sL + (minX + 0.5f - L) * ds) : 0;
++    const int txLast = txFirst + step * (maxX - minX);
++    const bool inRange = txFirst >= 0 && txFirst < width && txLast >= 0 && txLast < width;
++    const uint8_t polygonId = (uint8_t)ATTR_ID(attr);
++    const bool fogBit = (attr & ATTR_FOG) != 0;
++    const bool own1 = OwnsEdge(&v[2], &v[0], area1), own2 = OwnsEdge(&v[0], &v[2], area2);
++    for (int y = minY; y <= maxY; y++) {
++        const float py = y + 0.5f;
++        const float t = tT + (py - T) * dt;
++        const float dy = SDL_min(py - T, B - py);
++        Pixel *row = sFrame[y];
++        const uint32_t rowTexel = simple ? (uint32_t)(Wrap(FloorInt(t), height, texture->repeatT, texture->flipT) * width) : 0;
++        if (tight && inRange) {
++            // The row's texture bytes, when they lie in one texture slot
++            const uint32_t rowStart = texture->base + (texture->format == 3 ? rowTexel / 2 : rowTexel);
++            const uint32_t rowBytes = texture->format == 3 ? (uint32_t)width / 2 : (uint32_t)width;
++            const uint8_t *slot = sTextureSlots[(rowStart >> 17) & 3];
++            if (slot != NULL && (rowStart & 0x1ffff) + rowBytes <= 0x20000 &&
++                ((rowStart + rowBytes - 1) >> 17) == (rowStart >> 17)) {
++                const uint8_t *bytes = slot + (rowStart & 0x1ffff);
++                const bool pal16 = texture->format == 3, zeroClear = texture->color0Transparent;
++                int tx = txFirst;
++                for (int x = minX; x <= maxX; x++, tx += step) {
++                    Pixel *pixel = &row[x];
++                    if (!(depth < pixel->depth)) continue;
++                    int index = pal16 ? (bytes[tx >> 1] >> ((tx & 1) * 4)) & 15 : bytes[tx];
++                    if (index == 0 && zeroClear) continue;
++                    const float px = x + 0.5f;
++                    float coverage = 1.0f;
++                    bool outline = false;
++                    if (SDL_min(dy, SDL_min(px - L, R - px)) < 1.0f) {
++                        float e1 = Edge(&v[2], &v[0], px, py) / area1;
++                        bool inFirst = e1 > 0 || (e1 == 0 && own1);
++                        if (e1 == 0 && !own1 && !own2) inFirst = true;
++                        float distance = inFirst ? SDL_min(AxisDistance(&v[0], &v[1], px, py), AxisDistance(&v[1], &v[2], px, py))
++                                                 : SDL_min(AxisDistance(&v[2], &v[3], px, py), AxisDistance(&v[3], &v[0], px, py));
++                        coverage = SDL_clamp(distance + 0.5f, 0.0f, 1.0f);
++                        outline = distance < 1.0f;
++                    }
++                    if (alpha == 31) {
++                        // PlotColor's opaque case
++                        pixel->translucent = false;
++                        pixel->polygonId = polygonId;
++                        pixel->opaqueId = polygonId;
++                        pixel->outline = outline;
++                        pixel->fog = fogBit;
++                        pixel->coverage = (uint8_t)(coverage * 31 + 0.5f);
++                        pixel->below = pixel->color;
++                        pixel->depth = depth;
++                        pixel->color = lut[index];
++                        pixel->alpha = 31;
++                    } else {
++                        PlotColor(polygon, pixel, depth, coverage, outline, lut[index], alpha);
++                    }
++                }
++                continue;
++            }
++        }
++        for (int x = minX; x <= maxX; x++) {
++            const float px = x + 0.5f;
++            Pixel *pixel = &row[x];
++            g_dos_render_count[0]++;
++            if (!Passes(polygon, pixel, depth)) { g_dos_render_count[1]++; continue; }
++            float coverage = 1.0f;
++            bool outline = false;
++            if (SDL_min(dy, SDL_min(px - L, R - px)) < 1.0f) {
++                // Which triangle owns the pixel, as the fan's rasterization decides it
++                float e1 = Edge(&v[2], &v[0], px, py) / area1;
++                bool inFirst = e1 > 0 || (e1 == 0 && own1);
++                if (e1 == 0 && !own1 && !own2) inFirst = true;
++                float distance = inFirst ? SDL_min(AxisDistance(&v[0], &v[1], px, py), AxisDistance(&v[1], &v[2], px, py))
++                                         : SDL_min(AxisDistance(&v[2], &v[3], px, py), AxisDistance(&v[3], &v[0], px, py));
++                coverage = SDL_clamp(distance + 0.5f, 0.0f, 1.0f);
++                outline = distance < 1.0f;
++            }
++            const float s = sL + (px - L) * ds;
++            if (simple) {
++                uint32_t texel = rowTexel + (uint32_t)Wrap(FloorInt(s), width, texture->repeatS, texture->flipS);
++                int index = texture->format == 3 ? (TexByte(texture->base + texel / 2) >> ((texel % 2) * 4)) & 15
++                                                 : TexByte(texture->base + texel);
++                if (index == 0 && texture->color0Transparent) { g_dos_render_count[2]++; continue; }
++                g_dos_render_count[3]++;
++                PlotColor(polygon, pixel, depth, coverage, outline, lut[index], alpha);
++            } else {
++                Plot(polygon, texture, pixel, depth, coverage, outline, r, g, b, s, t);
++            }
++        }
++    }
++    return true;
++}
++
+ // As a fan of triangles from the first vertex, whose edges between triangles are not the polygon's
+ static void DrawPolygon(const Gpu3dPolygon *polygon, bool wBuffer) {
+     Texture texture = TextureOf(polygon);
++    if (sFastRect < 0) {
++        const char *e = SDL_getenv("NITRO_FASTRECT");
++        sFastRect = !(e && e[0] == '0');
++    }
++    if (sFastRect && FastRect(polygon, &texture, wBuffer)) {
++        g_dos_render_count[4]++;
++        return;
++    }
++    g_dos_render_count[5]++;
+     int last = polygon->vertexCount - 1;
+     for (int i = 1; i + 1 < polygon->vertexCount; i++) {
+         bool outer[3] = {true, i + 1 == last, i == 1};
+@@ -654,13 +863,15 @@ static void Finish(bool wBuffer, float clearDepth) {
+     }
+ }
+ 
+-static void Render(const Gpu3dPolygonList *list) {
+-    uint32_t clear = REG_CLEAR_COLOR;
+-    float clearDepth = (float)((REG_CLEAR_DEPTH & 0x7fff) * 0x200 + 0x1ff);
+-    static int order[GPU3D_MAX_POLYGONS];
+-    int translucentCount = 0;
++// dos-mister: seconds spent in each stage (clear, opaque, translucent, finish), summed over frames
++double g_dos_render_phase[4];
++static double PhaseNow(void) { return (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency(); }
+ 
+-    for (int y = 0; y < HEIGHT; y++) {
++// Every pixel meets the same polygons in the same order whichever strip it is drawn in, so the frame comes out the
++// same; a strip of the frame buffer stays in the cache while all the polygons are drawn into it.
++// NITRO_STRIP=<rows> (default 32; 0 or 192 draws the whole frame at once)
++static void ClearRows(uint32_t clear, float depth, int y0, int y1) {
++    for (int y = y0; y <= y1; y++) {
+         for (int x = 0; x < WIDTH; x++) {
+             Pixel *pixel = &sFrame[y][x];
+             pixel->color = (uint16_t)(clear & 0x7fff);
+@@ -673,33 +884,88 @@ static void Render(const Gpu3dPolygonList *list) {
+             pixel->stencil = false;
+             pixel->coverage = 31;
+             pixel->below = pixel->color;
+-            pixel->depth = list->wBuffer ? INFINITY : clearDepth;
++            pixel->depth = depth;
+         }
+     }
++}
++
++static void Render(const Gpu3dPolygonList *list) {
++    double phase0 = PhaseNow();
++    sLutFrame++;
++    uint32_t clear = REG_CLEAR_COLOR;
++    float clearDepth = (float)((REG_CLEAR_DEPTH & 0x7fff) * 0x200 + 0x1ff);
++    static int order[GPU3D_MAX_POLYGONS], opaque[GPU3D_MAX_POLYGONS];
++    static float top[GPU3D_MAX_POLYGONS], bottom[GPU3D_MAX_POLYGONS];
++    static int stripRows = -1;
++    if (stripRows < 0) {
++        const char *e = SDL_getenv("NITRO_STRIP");
++        stripRows = e ? SDL_atoi(e) : 32;
++        if (stripRows <= 0 || stripRows > HEIGHT) stripRows = HEIGHT;
++    }
++    int translucentCount = 0, opaqueCount = 0;
++
+     for (int i = 0; i < list->count; i++) {
+-        if (list->polygons[i].translucent) {
++        const Gpu3dPolygon *polygon = &list->polygons[i];
++        float t = polygon->vertices[0].y, b = t;
++        for (int k = 1; k < polygon->vertexCount; k++) {
++            t = SDL_min(t, polygon->vertices[k].y);
++            b = SDL_max(b, polygon->vertices[k].y);
++        }
++        top[i] = t;
++        bottom[i] = b;
++        if (polygon->translucent) {
+             order[translucentCount++] = i;
+         } else {
+-            DrawPolygon(&list->polygons[i], list->wBuffer);
++            opaque[opaqueCount++] = i;
+         }
+     }
+     // By their topmost line, keeping the order given among equals
+     if (!list->manualSort) {
+         for (int i = 1; i < translucentCount; i++) {
+             int index = order[i];
+-            float top = TopY(&list->polygons[index]);
++            float topY = TopY(&list->polygons[index]);
+             int j = i - 1;
+-            while (j >= 0 && TopY(&list->polygons[order[j]]) > top) {
++            while (j >= 0 && TopY(&list->polygons[order[j]]) > topY) {
+                 order[j + 1] = order[j];
+                 j--;
+             }
+             order[j + 1] = index;
+         }
+     }
+-    for (int i = 0; i < translucentCount; i++) {
+-        DrawPolygon(&list->polygons[order[i]], list->wBuffer);
+-    }
++    const float depth = list->wBuffer ? INFINITY : clearDepth;
++    double phase1 = PhaseNow();
++    g_dos_render_phase[0] += phase1 - phase0;
++    double tClear = 0, tOpaque = 0, tTranslucent = 0;
++    for (int y0 = 0; y0 < HEIGHT; y0 += stripRows) {
++        int y1 = SDL_min(y0 + stripRows, HEIGHT) - 1;
++        double a = PhaseNow();
++        ClearRows(clear, depth, y0, y1);
++        double b = PhaseNow();
++        sRowMin = y0;
++        sRowMax = y1;
++        // A polygon is drawn into a strip whose rows its extent reaches, with a row of margin for rounding
++        for (int i = 0; i < opaqueCount; i++) {
++            int index = opaque[i];
++            if (bottom[index] < y0 - 1 || top[index] > y1 + 2) continue;
++            DrawPolygon(&list->polygons[index], list->wBuffer);
++        }
++        double c = PhaseNow();
++        for (int i = 0; i < translucentCount; i++) {
++            int index = order[i];
++            if (bottom[index] < y0 - 1 || top[index] > y1 + 2) continue;
++            DrawPolygon(&list->polygons[index], list->wBuffer);
++        }
++        double d = PhaseNow();
++        tClear += b - a; tOpaque += c - b; tTranslucent += d - c;
++    }
++    sRowMin = 0;
++    sRowMax = HEIGHT - 1;
++    g_dos_render_phase[0] += tClear;
++    g_dos_render_phase[1] += tOpaque;
++    g_dos_render_phase[2] += tTranslucent;
++    double phase3 = PhaseNow();
+     Finish(list->wBuffer, clearDepth);
++    g_dos_render_phase[3] += PhaseNow() - phase3;
+ }
+ 
+ static void SoftwareRender(const Gpu3dPolygonList *list) {
+diff --git a/host/input.c b/host/input.c
+index 127c985..02d2ceb 100644
+--- a/host/input.c
++++ b/host/input.c
+@@ -432,6 +432,45 @@ static void ReadAutopress(void) {
+     }
+ }
+ 
++// dos-mister: with NITROSDK_PC_INPUT_LOG naming a file, the buttons and touches the game gets are written there as
++// NITROSDK_PC_AUTOPRESS reads them back ("@file"): with the same fixed clock, ROM and save the run plays again
++static void LogInput(void) {
++    static FILE *file;
++    static bool opened;
++    static uint32_t since;
++    static uint16_t pressed, xy;
++    static bool touching;
++    static unsigned int x, y;
++    uint32_t frame = pc_lcd_frame_count();
++
++    if (!opened) {
++        const char *path = SDL_getenv("NITROSDK_PC_INPUT_LOG");
++        opened = true;
++        file = path != NULL ? fopen(path, "w") : NULL;
++    }
++    if (file == NULL || (sPressed == pressed && sPressedXy == xy && sTouching == touching &&
++                         (!sTouching || (sTouchX == x && sTouchY == y)))) {
++        return;
++    }
++    if (frame > since) {
++        for (size_t i = 0; i < SDL_arraysize(sButtonNames); i++) {
++            if ((pressed & sButtonNames[i].keyinput) || (xy & sButtonNames[i].xy)) {
++                fprintf(file, "%u:%s*%u\n", since, sButtonNames[i].name, frame - since);
++            }
++        }
++        if (touching) {
++            fprintf(file, "%u:TOUCH@%u/%u*%u\n", since, x, y, frame - since);
++        }
++        fflush(file);
++    }
++    since = frame;
++    pressed = sPressed;
++    xy = sPressedXy;
++    touching = sTouching;
++    x = sTouchX;
++    y = sTouchY;
++}
++
+ static void ReadTouch(bool cursorTouch) {
+     MoveCursor(cursorTouch);
+     sTouching = false;
+@@ -561,7 +600,11 @@ void pc_input_poll(void) {
+     }
+     ReadAutopress();
+     ReadControl();
++    LogInput();
+     *BUTTON_XY_BUF = (uint16_t)((XY_ALL & ~sPressedXy) | XY_DEBUG);
++    // Game code that reads KEYINPUT itself rather than through the SDK (dos-mister: DoS's ARM code) finds it in the
++    // register's memory
++    *REG_KEYINPUT = pc_input_keyinput();
+ }
+ 
+ uint16_t pc_input_keyinput(void) {
+diff --git a/host/lcd.c b/host/lcd.c
+index 320187e..71cd39a 100644
+--- a/host/lcd.c
++++ b/host/lcd.c
+@@ -49,6 +49,7 @@
+ // How far the DS's clock may run ahead of real time before the host sleeps. The game waits for the next line many
+ // times a frame, and a sleep for each would cost more than the waiting saves
+ #define PACE_LEAD_NS 1000000
++#define PACE_CATCH_UP_NS 50000000
+ // The DS's frame rate, about 59.83 a second
+ #define DS_FRAME_HZ ((double)BUS_HZ / (CYCLES_PER_LINE * LINES_PER_FRAME))
+ // Pacing by the display: how far from a whole number of DS frames a refresh rate may be, and the most refreshes a frame
+@@ -147,39 +148,85 @@ bool pc_lcd_fixed_time(void) {
+ 
+ // The conversions go through whole seconds, which keeps their products in 64 bits however long the program runs. The
+ // clock is read many times between its steps, and its steps are small, so the last conversion is kept with what its
+-// product left over a whole number of cycles: from there a step of under 64 ns takes 32-bit arithmetic alone
+-static uint64_t CyclesAt(uint64_t ns) {
+-    static uint64_t lastNs, lastCycles;
+-    static uint32_t lastRemainder;
+-
+-    if (ns == lastNs) {
+-        return lastCycles;
+-    }
+-    if (ns > lastNs && ns - lastNs < 64) {
+-        uint32_t sum = lastRemainder + (uint32_t)(ns - lastNs) * (uint32_t)BUS_HZ;
+-        lastCycles += sum / NS_PER_SECOND;
+-        lastRemainder = sum % NS_PER_SECOND;
++// product left over a whole number of cycles, and with the line it falls in: from there a small step takes no division
++// (dos-mister: the Cortex-A9 has none, and the clock is read at every register access). The time since the vblank's
++// work has a clock of its own, as the two are read in turn
++typedef struct Clock {
++    uint64_t ns, cycles;
++    uint32_t remainder;
++    uint32_t lineInFrame;
++    uint64_t line, lineCycle; // the line, and its first cycle
++} Clock;
++
++static Clock sNowClock, sWorkClock;
++
++static const Clock *ClockAt(Clock *c, uint64_t ns) {
++    if (ns == c->ns) {
++        return c;
++    }
++    if (ns > c->ns && ns - c->ns < 64) {
++        uint32_t sum = c->remainder + (uint32_t)(ns - c->ns) * (uint32_t)BUS_HZ;
++        while (sum >= (uint32_t)NS_PER_SECOND) {
++            sum -= (uint32_t)NS_PER_SECOND;
++            c->cycles++;
++        }
++        c->remainder = sum;
++    } else if (ns > c->ns && ns - c->ns < (1u << 23)) {
++        // A wait's step, up to 8 ms: the product fits a double exactly, and its quotient is at most one off
++        uint64_t sum = c->remainder + (ns - c->ns) * BUS_HZ;
++        double exact = (double)(uint32_t)(sum >> 32) * 4294967296.0 + (double)(uint32_t)sum;
++        uint32_t quotient = (uint32_t)(exact * 1e-9);
++        int64_t left = (int64_t)(sum - (uint64_t)quotient * NS_PER_SECOND);
++        if (left < 0) {
++            quotient--;
++            left += (int64_t)NS_PER_SECOND;
++        } else if (left >= (int64_t)NS_PER_SECOND) {
++            quotient++;
++            left -= (int64_t)NS_PER_SECOND;
++        }
++        c->cycles += quotient;
++        c->remainder = (uint32_t)left;
++    } else {
++        c->cycles = ns / NS_PER_SECOND * BUS_HZ + ns % NS_PER_SECOND * BUS_HZ / NS_PER_SECOND;
++        c->remainder = (uint32_t)(ns % NS_PER_SECOND * BUS_HZ % NS_PER_SECOND);
++    }
++    c->ns = ns;
++    uint64_t into = c->cycles - c->lineCycle;
++    if (into >= 4 * CYCLES_PER_LINE && into < (1u << 31)) {
++        uint32_t lines = (uint32_t)into / CYCLES_PER_LINE;
++        c->line += lines;
++        c->lineCycle += lines * CYCLES_PER_LINE;
++        c->lineInFrame = (c->lineInFrame + lines) % LINES_PER_FRAME;
++    } else if (into >= 4 * CYCLES_PER_LINE) { // before the line, which wraps
++        c->line = c->cycles / CYCLES_PER_LINE;
++        c->lineCycle = c->line * CYCLES_PER_LINE;
++        c->lineInFrame = (uint32_t)(c->line % LINES_PER_FRAME);
+     } else {
+-        lastCycles = ns / NS_PER_SECOND * BUS_HZ + ns % NS_PER_SECOND * BUS_HZ / NS_PER_SECOND;
+-        lastRemainder = (uint32_t)(ns % NS_PER_SECOND * BUS_HZ % NS_PER_SECOND);
++        while (into >= CYCLES_PER_LINE) {
++            into -= CYCLES_PER_LINE;
++            c->lineCycle += CYCLES_PER_LINE;
++            c->line++;
++            c->lineInFrame = c->lineInFrame + 1 == LINES_PER_FRAME ? 0 : c->lineInFrame + 1;
++        }
+     }
+-    lastNs = ns;
+-    return lastCycles;
++    return c;
+ }
+ 
+-static uint64_t LinesAt(uint64_t ns) {
+-    static uint64_t lastCycles, lastLines;
+-    uint64_t cycles = CyclesAt(ns);
++static uint64_t CyclesAt(uint64_t ns) {
++    return ClockAt(&sNowClock, ns)->cycles;
++}
+ 
+-    if (cycles != lastCycles) {
+-        lastCycles = cycles;
+-        lastLines = cycles / CYCLES_PER_LINE;
+-    }
+-    return lastLines;
++static uint64_t LinesAt(uint64_t ns) {
++    return ClockAt(&sNowClock, ns)->line;
+ }
+ 
+ static uint64_t CycleStartNs(uint64_t cycle) {
+-    return cycle / BUS_HZ * NS_PER_SECOND + (cycle % BUS_HZ * NS_PER_SECOND + BUS_HZ - 1) / BUS_HZ;
++    static uint64_t lastCycle, lastNs; // a timer's next overflow stays the same for many waits
++    if (cycle == lastCycle) {
++        return lastNs;
++    }
++    lastCycle = cycle;
++    return lastNs = cycle / BUS_HZ * NS_PER_SECOND + (cycle % BUS_HZ * NS_PER_SECOND + BUS_HZ - 1) / BUS_HZ;
+ }
+ 
+ uint64_t pc_lcd_cycle(void) {
+@@ -187,9 +234,39 @@ uint64_t pc_lcd_cycle(void) {
+ }
+ 
+ static uint64_t LineStartNs(uint64_t line) {
++    // The next line's start follows from the last one's: the quotient and what is left over grow by a line's own
++    static struct { uint64_t line, ns; uint32_t left; } last;
++    const uint32_t lineNs = (uint32_t)(CYCLES_PER_LINE * NS_PER_SECOND / BUS_HZ);
++    const uint32_t lineLeft = (uint32_t)(CYCLES_PER_LINE * NS_PER_SECOND % BUS_HZ);
++    static uint64_t vblank, vblankNs;
++    if (line == vblank) {
++        return vblankNs;
++    }
++    if (line == last.line) {
++        return last.ns;
++    }
++    if (line == last.line + 1 && last.line != 0) {
++        last.line = line;
++        last.ns += lineNs;
++        last.left += lineLeft;
++        if (last.left >= BUS_HZ) {
++            last.left -= (uint32_t)BUS_HZ;
++            last.ns++;
++        }
++        return last.ns;
++    }
+     uint64_t cycles = line * CYCLES_PER_LINE;
+-
+-    return cycles / BUS_HZ * NS_PER_SECOND + (cycles % BUS_HZ * NS_PER_SECOND + BUS_HZ - 1) / BUS_HZ;
++    uint64_t within = cycles % BUS_HZ * NS_PER_SECOND + BUS_HZ - 1;
++    uint64_t ns = cycles / BUS_HZ * NS_PER_SECOND + within / BUS_HZ;
++    if (line % LINES_PER_FRAME == VISIBLE_LINES) {
++        vblank = line;
++        vblankNs = ns;
++    } else {
++        last.line = line;
++        last.ns = ns;
++        last.left = (uint32_t)(within % BUS_HZ);
++    }
++    return ns;
+ }
+ 
+ // For debugging: with NITROSDK_PC_SCREENSHOTS naming a directory, the screens are saved there once a second, or every
+@@ -280,6 +357,13 @@ static void UpdatePacing(void) {
+         }
+     }
+     sRefreshes = refreshes;
++#if defined(DOS_MISTER)
++    // The swap waits for the screen, which runs at 59.8 to 60.0 Hz: the clock may go a little faster than the DS's, so
++    // that the screen alone sets the pace. Two paces close to each other show a frame twice every few seconds
++    if (sFixed) {
++        scale = 1.004;
++    }
++#endif
+     SetRate(sSpeed, scale);
+ }
+ 
+@@ -324,6 +408,13 @@ void pc_lcd_init(void) {
+     OpenPaceLog();
+ }
+ 
++#if defined(DOS_MISTER)
++// dos-mister: the registers of each line, for the GPU to draw the frame from (port/nsp_mister/frame_state.c)
++void dos_frame_start(void);
++void dos_frame_line(int y);
++void dos_frame_end(const uint32_t *software);
++#endif
++
+ // The start of vblank: the frame is shown, and the host's work for it done. Returns the interrupts it requests
+ static uint32_t StartVblank(void) {
+     *VBLANK_COUNT += 1;
+@@ -369,6 +460,9 @@ static uint32_t StartLine(uint64_t absolute) {
+         // The 3D frame the last vblank began is shown from this frame on
+         pc_gpu3d_finish();
+         pc_gpu2d_frame_start();
++#if defined(DOS_MISTER)
++        dos_frame_start();
++#endif
+     }
+     if (line >= DISPLAY_DMA_FIRST_LINE && line <= DISPLAY_DMA_LAST_LINE) {
+         pc_dma_start(PC_DMA_DISPLAY_START);
+@@ -378,10 +472,16 @@ static uint32_t StartLine(uint64_t absolute) {
+     if (line < VISIBLE_LINES) {
+         pc_gpu2d_display_fifo_line_start();
+         pc_dma_display_fifo_line();
++#if defined(DOS_MISTER)
++        dos_frame_line((int)line);
++#endif
+         pc_gpu2d_render_line((int)line);
+     }
+     if (line == VISIBLE_LINES - 1) {
+         pc_gpu2d_frame_end();
++#if defined(DOS_MISTER)
++        dos_frame_end(pc_video_framebuffer(PC_SCREEN_TOP));
++#endif
+     }
+     if (line == VISIBLE_LINES) {
+         pc_dma_stop(PC_DMA_MAIN_MEMORY_DISPLAY);
+@@ -432,13 +532,13 @@ void pc_lcd_update(void) {
+     pc_dma_run_pending();
+     *REG_IF |= pc_timer_update(pc_lcd_cycle());
+     StartLines();
+-    uint64_t cycles = CyclesAt(Now());
+-    uint32_t line = (uint32_t)(cycles / CYCLES_PER_LINE % LINES_PER_FRAME);
+-    bool hblank = cycles % CYCLES_PER_LINE >= HBLANK_CYCLE;
++    const Clock *clock = ClockAt(&sNowClock, Now());
++    uint32_t line = clock->lineInFrame;
++    bool hblank = clock->cycles - clock->lineCycle >= HBLANK_CYCLE;
+     // The host's own work at the start of vblank is no time on the DS: the game sees vblank begin once it is done,
+     // which code that must act in the first lines of vblank depends on
+     if (line >= VISIBLE_LINES) {
+-        uint64_t sinceWork = LinesAt(Now() - sVblankWorkDone);
++        uint64_t sinceWork = ClockAt(&sWorkClock, Now() - sVblankWorkDone)->line;
+         line = (uint32_t)SDL_min((uint64_t)LINES_PER_FRAME - 1, VISIBLE_LINES + sinceWork);
+     }
+     *REG_VCOUNT = (uint16_t)line;
+@@ -467,7 +567,28 @@ static uint64_t NextEventNs(uint64_t deadline, uint64_t now) {
+ 
+ // Sleeps until real time has caught up with the fixed clock, once it is ahead by more than PACE_LEAD_NS
+ static void Pace(void) {
++    // dos-mister, for tests: with NITROSDK_PC_UNPACED set, a fixed clock runs as fast as the work allows
++    static int unpaced = -1;
++    if (unpaced < 0) {
++        unpaced = SDL_getenv("NITROSDK_PC_UNPACED") != NULL;
++    }
++    if (unpaced) {
++        return;
++    }
++    // The clock is only asked for (a system call on the MiSTer) once enough time has passed for it to matter
++    static uint64_t paced;
++    if (sFixedNs >= paced && sFixedNs - paced < PACE_LEAD_NS / 4) {
++        return;
++    }
++    paced = sFixedNs;
+     uint64_t real = RealNs() - sStart;
++#if defined(DOS_MISTER)
++    // Time lost to a loading or a slow stretch is not made up for later by running faster
++    if (real > sFixedNs + PACE_CATCH_UP_NS) {
++        sStart += real - sFixedNs - PACE_CATCH_UP_NS;
++        return;
++    }
++#endif
+     if (sFixedNs > real + PACE_LEAD_NS) {
+         Delay(sFixedNs - real);
+     }
+diff --git a/host/memmap.c b/host/memmap.c
+index 406f6a4..8162b51 100644
+--- a/host/memmap.c
++++ b/host/memmap.c
+@@ -38,6 +38,9 @@ static const MemRegion sRegions[] = {
+     {"palettes", 0x05000000, 0x00000800},
+     {"VRAM", 0x06000000, 0x008a4000},
+     {"OAM", 0x07000000, 0x00000800},
++    // No memory on a DS, where writes here do nothing. DoS writes OAM entry -1 when it frees sprites it never took.
++    // After OAM, which pc_memmap_bus_pointer must find first
++    {"page below OAM", 0x06fff000, 0x00001000},
+     {"extended main RAM", 0x0d000000, 0x00f00000},
+ };
+ 
+@@ -46,7 +49,13 @@ static uintptr_t sDtcm;
+ 
+ static bool Map(const char *name, uintptr_t address, size_t size, int flags, int fd) {
+     void *want = (void *)address;
+-    void *got = mmap(want, size, PROT_READ | PROT_WRITE, flags, fd, 0);
++#if defined(DOS_MISTER)
++    // dos-mister: the game's own ARM code runs in place from main RAM, ITCM and DTCM (docs/native-port-plan.md, M4)
++    int prot = PROT_READ | PROT_WRITE | PROT_EXEC;
++#else
++    int prot = PROT_READ | PROT_WRITE;
++#endif
++    void *got = mmap(want, size, prot, flags, fd, 0);
+     if (got == MAP_FAILED) {
+         SDL_LogError(SDL_LOG_CATEGORY_SYSTEM, "Mapping %s at %p failed: %s", name, want, strerror(errno));
+         return false;
+diff --git a/host/rom.c b/host/rom.c
+index 4a0ae21..fa6f273 100644
+--- a/host/rom.c
++++ b/host/rom.c
+@@ -36,6 +36,98 @@ static uint32_t sFntSize;
+ static uint32_t sOverlayTable;
+ static uint32_t sOverlayTableSize;
+ 
++// An IPS patch applied to every read (NITROSDK_PC_ROM_PATCH), so a game can run with a fan patch without a patched
++// copy of the ROM on disk. Each record is an offset and the bytes that replace those there
++typedef struct {
++    uint32_t offset;
++    uint32_t size;
++    uint8_t *bytes;
++} PatchRecord;
++static PatchRecord *sPatch;
++static size_t sPatchCount;
++
++static void ApplyPatch(uint32_t offset, uint8_t *dest, uint32_t size) {
++    for (size_t i = 0; i < sPatchCount; i++) {
++        const PatchRecord *r = &sPatch[i];
++        uint32_t from = SDL_max(r->offset, offset);
++        uint32_t to = SDL_min(r->offset + r->size, offset + size);
++        if (from < to) {
++            SDL_memcpy(dest + (from - offset), r->bytes + (from - r->offset), to - from);
++        }
++    }
++}
++
++static void FreePatch(void) {
++    for (size_t i = 0; i < sPatchCount; i++) {
++        SDL_free(sPatch[i].bytes);
++    }
++    SDL_free(sPatch);
++    sPatch = NULL;
++    sPatchCount = 0;
++}
++
++static void LoadPatch(void) {
++    const char *path = SDL_getenv("NITROSDK_PC_ROM_PATCH");
++    size_t length = 0;
++    if (path == NULL || path[0] == '\0') {
++        return;
++    }
++    uint8_t *data = SDL_LoadFile(path, &length);
++    if (data == NULL || length < 8 || SDL_memcmp(data, "PATCH", 5) != 0) {
++        SDL_LogError(SDL_LOG_CATEGORY_SYSTEM, "NITROSDK_PC_ROM_PATCH: %s is not an IPS patch", path);
++        SDL_free(data);
++        return;
++    }
++    size_t at = 5;
++    bool good = false;
++    while (at + 3 <= length) {
++        if (SDL_memcmp(data + at, "EOF", 3) == 0) {
++            good = true;
++            break;
++        }
++        if (at + 5 > length) {
++            break;
++        }
++        uint32_t offset = (uint32_t)data[at] << 16 | (uint32_t)data[at + 1] << 8 | data[at + 2];
++        uint32_t size = (uint32_t)data[at + 3] << 8 | data[at + 4];
++        uint8_t fill = 0;
++        bool run = size == 0;
++        at += 5;
++        if (run) {
++            if (at + 3 > length) {
++                break;
++            }
++            size = (uint32_t)data[at] << 8 | data[at + 1];
++            fill = data[at + 2];
++            at += 3;
++        } else if (at + size > length) {
++            break;
++        }
++        PatchRecord *grown = SDL_realloc(sPatch, (sPatchCount + 1) * sizeof(*sPatch));
++        uint8_t *bytes = SDL_malloc(size ? size : 1);
++        if (grown == NULL || bytes == NULL) {
++            SDL_free(bytes);
++            sPatch = grown != NULL ? grown : sPatch;
++            break;
++        }
++        sPatch = grown;
++        if (run) {
++            SDL_memset(bytes, fill, size);
++        } else {
++            SDL_memcpy(bytes, data + at, size);
++            at += size;
++        }
++        sPatch[sPatchCount++] = (PatchRecord){offset, size, bytes};
++    }
++    SDL_free(data);
++    if (!good) {
++        SDL_LogError(SDL_LOG_CATEGORY_SYSTEM, "NITROSDK_PC_ROM_PATCH: %s is cut short; not applied", path);
++        FreePatch();
++        return;
++    }
++    SDL_Log("ROM patch %s: %zu records", path, sPatchCount);
++}
++
+ static uint16_t Read16(const uint8_t *p) {
+     return (uint16_t)(p[0] | p[1] << 8);
+ }
+@@ -49,6 +141,7 @@ bool pc_rom_read(uint32_t offset, void *dest, uint32_t size) {
+         return false;
+     }
+     uint8_t *out = dest;
++    const uint32_t start = offset, total = size;
+     while (size > 0) {
+         ssize_t got = pread(sFile, out, size, offset);
+         if (got < 0 && errno == EINTR) {
+@@ -61,6 +154,7 @@ bool pc_rom_read(uint32_t offset, void *dest, uint32_t size) {
+         offset += (uint32_t)got;
+         size -= (uint32_t)got;
+     }
++    ApplyPatch(start, dest, total);
+     return true;
+ }
+ 
+@@ -95,6 +189,7 @@ bool pc_rom_open(const char *path) {
+     sFntSize = Read32(header + HEADER_FNT_SIZE);
+     sOverlayTable = Read32(header + HEADER_OVT9_OFFSET);
+     sOverlayTableSize = Read32(header + HEADER_OVT9_SIZE);
++    LoadPatch();
+     sFat = ReadTable(Read32(header + HEADER_FAT_OFFSET), sFatSize, "file allocation table");
+     sFnt = ReadTable(Read32(header + HEADER_FNT_OFFSET), sFntSize, "file name table");
+     if (sFat == NULL || sFnt == NULL) {
+@@ -110,6 +205,7 @@ void pc_rom_close(void) {
+     }
+     sFile = -1;
+     sFileSize = 0;
++    FreePatch();
+     SDL_free(sFat);
+     SDL_free(sFnt);
+     sFat = sFnt = NULL;
+diff --git a/host/sound.c b/host/sound.c
+index cbf81bb..c3ff314 100644
+--- a/host/sound.c
++++ b/host/sound.c
+@@ -116,6 +116,13 @@ void pc_sound_set_focused(bool focused) {
+     ApplyGain();
+ }
+ 
++#if defined(DOS_MISTER)
++// dos-mister: on the MiSTer the mixed sound goes to /dev/MrAudio through port/nsp_mister/nsp_mister.c
++bool dos_nsp_mister_audio_on(void);
++void dos_nsp_mister_audio(const int16_t *frames, int count);
++static bool sMister;
++#endif
++
+ bool pc_sound_init(void) {
+     SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, OUTPUT_RATE};
+ 
+@@ -124,6 +131,12 @@ bool pc_sound_init(void) {
+     if (dump != NULL) {
+         sDump = SDL_IOFromFile(dump, "wb");
+     }
++#if defined(DOS_MISTER)
++    if (dos_nsp_mister_audio_on()) {
++        sMister = true;
++        return true;
++    }
++#endif
+     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+         SDL_LogError(SDL_LOG_CATEGORY_AUDIO, "SDL_InitSubSystem: %s", SDL_GetError());
+         return false;
+@@ -263,15 +276,13 @@ static void Start(int ch) {
+ }
+ 
+ // Moves the channel on by a sample, looping or stopping at the end of its data. FALSE once it has stopped
+-static bool Step(int ch, Channel *channel, uint32_t cnt) {
++static bool Step(int ch, Channel *channel, uint32_t cnt, uint32_t length, uint32_t loopStart) {
+     channel->previous = channel->sample;
+     channel->position++;
+     if (CNT_FORMAT(cnt) == FORMAT_PSG) {
+         Fetch(ch, channel, cnt);
+         return true;
+     }
+-    uint32_t length, loopStart;
+-    Lengths(ch, cnt, &length, &loopStart);
+     if (CNT_FORMAT(cnt) == FORMAT_ADPCM && channel->position == loopStart) {
+         channel->loopValue = channel->adpcmValue;
+         channel->loopIndex = channel->adpcmIndex;
+@@ -290,6 +301,22 @@ static bool Step(int ch, Channel *channel, uint32_t cnt) {
+     return true;
+ }
+ 
++// The channel's sample at its phase. Sampled sounds go in a straight line from sample to sample, where the DS holds each,
++// which keeps a sound played at a low rate from turning grainy. Square waves and noise keep their edges
++static inline int32_t SampleNow(const Channel *channel, uint32_t cnt, uint32_t period) {
++    if (CNT_FORMAT(cnt) == FORMAT_PSG) {
++        return channel->sample;
++    }
++    int32_t step = channel->sample - channel->previous;
++    if (channel->phase < period) {
++        // The same quotient, cut towards 0, without a 64-bit division: the product (at most 48 bits) and both operands
++        // (a period is at most 2^31) are exact in a double, whose steps near a quotient of 17 bits are finer than the
++        // 1 / period by which it can fall short of a whole number
++        return channel->previous + (int32_t)((double)step * (double)(uint32_t)channel->phase / (double)period);
++    }
++    return channel->previous + (int32_t)((int64_t)step * (int64_t)channel->phase / (int64_t)period);
++}
++
+ // Writes a sample of the unit's source to its buffer, going back to the start at the end or stopping if it captures
+ // once
+ static void CaptureSample(int unit, int32_t input) {
+@@ -333,20 +360,16 @@ static void MixFrame(int16_t *out, int16_t *stream) {
+         }
+         Channel *channel = &sChannels[ch];
+         uint64_t period = (uint64_t)(0x10000 - Reg16(ChannelReg(ch, 8))) * OUTPUT_RATE;
++        uint32_t length, loopStart;
++        Lengths(ch, cnt, &length, &loopStart);
+         channel->phase += CHANNEL_CLOCK;
+         while (channel->phase >= period) {
+             channel->phase -= period;
+-            if (!Step(ch, channel, cnt)) {
++            if (!Step(ch, channel, cnt, length, loopStart)) {
+                 break;
+             }
+         }
+-        // Sampled sounds go in a straight line from sample to sample, where the DS holds each, which keeps a sound
+-        // played at a low rate from turning grainy. Square waves and noise keep their edges
+-        int32_t sample = channel->sample;
+-        if (CNT_FORMAT(cnt) != FORMAT_PSG) {
+-            sample = channel->previous + (int32_t)((int64_t)(sample - channel->previous) * (int64_t)channel->phase /
+-                                                   (int64_t)period);
+-        }
++        int32_t sample = SampleNow(channel, cnt, (uint32_t)period);
+         int32_t value = (sample * (int32_t)CNT_VOLUME(cnt) >> 7) >> kShifts[CNT_SHIFT(cnt)];
+         int32_t valueLeft = value * (128 - (int32_t)CNT_PAN(cnt)) >> 7;
+         int32_t valueRight = value * (int32_t)CNT_PAN(cnt) >> 7;
+@@ -390,6 +413,59 @@ static void MixFrame(int16_t *out, int16_t *stream) {
+     stream[1] = (int16_t)SDL_clamp((right * master >> 7) / PC_STREAM_AUDIO_HEADROOM, -0x8000, 0x7fff);
+ }
+ 
++// dos-mister: the same for count frames at a time, a channel after the other with its registers looked up once: nothing
++// the mixing itself does changes them, but for a channel that ends. False, with nothing done, where the frames depend
++// on one another: while sound is captured, or channels 1 and 3 are selected for the output
++static bool MixBlock(int16_t *out, int16_t *stream, int count) {
++    static const int kShifts[4] = {0, 1, 2, 4};
++    int32_t left[CHUNK_FRAMES], right[CHUNK_FRAMES];
++    uint32_t soundcnt = Reg16(REG_SOUNDCNT);
++
++    if (((sRegs[REG_SNDCAPCNT(0)] | sRegs[REG_SNDCAPCNT(1)]) & CAPCNT_BUSY) || SOUNDCNT_LEFT(soundcnt) != 0 ||
++        SOUNDCNT_RIGHT(soundcnt) != 0) {
++        return false;
++    }
++    SDL_memset(left, 0, sizeof(left[0]) * (size_t)count);
++    SDL_memset(right, 0, sizeof(right[0]) * (size_t)count);
++    for (int ch = 0; ch < CHANNEL_COUNT; ch++) {
++        const uint32_t cnt = Reg32(ChannelReg(ch, 0));
++        if (!(cnt & CNT_BUSY)) {
++            continue;
++        }
++        Channel *channel = &sChannels[ch];
++        const uint32_t period = (0x10000u - Reg16(ChannelReg(ch, 8))) * OUTPUT_RATE;
++        const int32_t volume = (int32_t)CNT_VOLUME(cnt), pan = (int32_t)CNT_PAN(cnt);
++        const int shift = kShifts[CNT_SHIFT(cnt)];
++        const bool mixed = !(ch == 1 && (soundcnt & SOUNDCNT_CH1_UNMIXED)) && !(ch == 3 && (soundcnt & SOUNDCNT_CH3_UNMIXED));
++        uint32_t length, loopStart;
++        Lengths(ch, cnt, &length, &loopStart);
++        bool playing = true;
++        for (int i = 0; i < count && playing; i++) {
++            channel->phase += CHANNEL_CLOCK;
++            while (channel->phase >= period) {
++                channel->phase -= period;
++                if (!(playing = Step(ch, channel, cnt, length, loopStart))) {
++                    break;
++                }
++            }
++            if (mixed) {
++                int32_t value = (SampleNow(channel, cnt, period) * volume >> 7) >> shift;
++                left[i] += value * (128 - pan) >> 7;
++                right[i] += value * pan >> 7;
++            }
++        }
++    }
++    int32_t master = (soundcnt & 0x8000) ? (int32_t)(soundcnt & 0x7f) : 0;
++    for (int i = 0; i < count; i++) {
++        int32_t l = left[i] * master >> 7, r = right[i] * master >> 7;
++        out[i * 2] = (int16_t)SDL_clamp(l, -0x8000, 0x7fff);
++        out[i * 2 + 1] = (int16_t)SDL_clamp(r, -0x8000, 0x7fff);
++        stream[i * 2] = (int16_t)SDL_clamp(l / PC_STREAM_AUDIO_HEADROOM, -0x8000, 0x7fff);
++        stream[i * 2 + 1] = (int16_t)SDL_clamp(r / PC_STREAM_AUDIO_HEADROOM, -0x8000, 0x7fff);
++    }
++    return true;
++}
++
+ // Plays the output slightly faster or slower to keep the device's queue near its target as the DS's clock and the
+ // device's drift apart, around the speed the clock runs at to follow the display (pc_lcd_display_scale). The change
+ // stays too small to hear as pitch, so output the game falls behind on is a gap
+@@ -401,13 +477,16 @@ static void AdjustRate(int queued) {
+ }
+ 
+ void pc_sound_advance(uint64_t ns) {
++    if (ns * OUTPUT_RATE < (sMixedFrames + 1) * 1000000000ULL) {
++        return; // no frame is due, found without a division
++    }
+     uint64_t frames = ns * OUTPUT_RATE / 1000000000ULL;
+     int16_t chunk[CHUNK_FRAMES * 2];
+     int16_t streamed[CHUNK_FRAMES * 2];
+ 
+     while (sMixedFrames < frames) {
+         int count = (int)SDL_min(frames - sMixedFrames, (uint64_t)CHUNK_FRAMES);
+-        for (int i = 0; i < count; i++) {
++        for (int i = MixBlock(chunk, streamed, count) ? count : 0; i < count; i++) {
+             MixFrame(&chunk[i * 2], &streamed[i * 2]);
+         }
+         pc_stream_audio(streamed, count, sMixedFrames);
+@@ -419,6 +498,11 @@ void pc_sound_advance(uint64_t ns) {
+                 SDL_FlushIO(sDump);
+             }
+         }
++#if defined(DOS_MISTER)
++        if (sMister) {
++            dos_nsp_mister_audio(chunk, count);
++        }
++#endif
+         if (sStream != NULL) {
+             int queued = SDL_GetAudioStreamQueued(sStream);
+             // Run dry, at the start or after the game fell behind, the queue is filled to its target with silence, so
+diff --git a/host/timer.c b/host/timer.c
+index e034267..dfab90a 100644
+--- a/host/timer.c
++++ b/host/timer.c
+@@ -32,6 +32,8 @@ static Slot sSlot;
+ static int sSlotTimer = -1;
+ static uint16_t sGivenCounter;
+ static uint16_t sGivenControl;
++// dos-mister: the access wrote TMxCNT_L. A reload written equal to the counter it was given is otherwise taken for none
++static bool sReloadWritten;
+ // Interrupts requested by overflows found while giving storage, for the next update to return
+ static uint32_t sRequests;
+ 
+@@ -112,7 +114,7 @@ void pc_timer_flush(uint64_t cycle) {
+     }
+     int index = sSlotTimer;
+     sSlotTimer = -1;
+-    if (sSlot.halves[0] != sGivenCounter) {
++    if (sReloadWritten || sSlot.halves[0] != sGivenCounter) {
+         sTimers[index].reload = sSlot.halves[0];
+     }
+     if (sSlot.halves[1] != sGivenControl) {
+@@ -128,11 +130,18 @@ void *pc_timer_register_access(uintptr_t addr, uint64_t cycle) {
+     int index = (int)((addr - TIMERS_FIRST) / 4);
+     Update(cycle);
+     sSlotTimer = index;
++    sReloadWritten = false;
+     sGivenCounter = sSlot.halves[0] = sTimers[index].counter;
+     sGivenControl = sSlot.halves[1] = sTimers[index].control;
+     return (uint8_t *)&sSlot + (addr & 3);
+ }
+ 
++void pc_timer_note_write(uintptr_t addr) {
++    if (sSlotTimer >= 0 && (addr & 3) < 2) {
++        sReloadWritten = true;
++    }
++}
++
+ uint32_t pc_timer_update(uint64_t cycle) {
+     pc_timer_flush(cycle);
+     Update(cycle);
+diff --git a/host/timer.h b/host/timer.h
+index b219fdf..d3a0935 100644
+--- a/host/timer.h
++++ b/host/timer.h
+@@ -15,6 +15,10 @@
+ // The timers' storage for an access to addr, or NULL if it is no timer's. Takes the last access's writes first
+ void *pc_timer_register_access(uintptr_t addr, uint64_t cycle);
+ 
++// dos-mister: the access just given storage for addr was a write there, for code that knows it, so that a reload written
++// equal to the counter is still taken
++void pc_timer_note_write(uintptr_t addr);
++
+ // Every timer stopped at 0 with no access pending, as at power on
+ void pc_timer_reset(void);
+ 
+diff --git a/host/video.c b/host/video.c
+index 0ffe018..55292d4 100644
+--- a/host/video.c
++++ b/host/video.c
+@@ -60,6 +60,12 @@ static SDL_GPUGraphicsPipeline *sMenuPipeline;
+ static SDL_GPUTextureFormat sMenuFormat;
+ static SDL_GPUSampler *sMenuSampler;
+ 
++#if defined(DOS_MISTER)
++// dos-mister: on the MiSTer the software frame goes to Pinedra through port/nsp_mister/nsp_mister.c
++bool dos_nsp_mister_active(void);
++void dos_nsp_mister_present(const uint32_t *frame);
++#endif
++
+ bool pc_video_headless(void) {
+     return SDL_getenv("NITROSDK_PC_HEADLESS") != NULL;
+ }
+@@ -148,6 +154,14 @@ static void InitOutput(void) {
+ }
+ 
+ bool pc_video_init(void) {
++#if defined(DOS_MISTER)
++    if (dos_nsp_mister_active()) {
++        pc_layout_init(false);
++        pc_layout_init_widescreen(false);
++        SDL_Log("dos-mister: the screens go to Pinedra");
++        return true;
++    }
++#endif
+     pc_layout_init(!pc_video_headless());
+     if (pc_video_headless()) {
+         if (WantsGpu() && InitHeadlessGpu()) {
+@@ -871,6 +885,12 @@ static int64_t PresentGpu(void) {
+ }
+ 
+ int64_t pc_video_present(void) {
++#if defined(DOS_MISTER)
++    if (dos_nsp_mister_active()) {
++        dos_nsp_mister_present(sFrame);
++        return 0;
++    }
++#endif
+     if (sDevice == NULL) {
+         return -1;
+     }
+diff --git a/host/vram.c b/host/vram.c
+index 8866b3a..1950142 100644
+--- a/host/vram.c
++++ b/host/vram.c
+@@ -48,6 +48,8 @@ static uint8_t *sLinear;
+ // VRAMCNT's bytes as Remap last mapped them, in the order they are in the registers, with WRAMCNT's left at 0
+ static uint8_t sMappedRegs[10];
+ static volatile bool sPending;
++// dos-mister: whether VRAM is closed to the game (pc_vram_register_access) until the next Remap
++static bool sClosed;
+ 
+ static uint8_t Cnt(PcVramBank bank) {
+     return REG_VRAMCNT[sBanks[bank].cntIndex];
+@@ -97,7 +99,101 @@ static uint32_t CpuAddress(PcVramBank bank, uint8_t cnt) {
+     }
+ }
+ 
++// dos-mister: each 2D engine's part of VRAM repeats through its window: engine A's backgrounds (512 KiB) to 0x06200000,
++// its sprites (256 KiB) to 0x06600000, engine B's backgrounds and sprites (128 KiB each) to 0x06400000 and 0x06800000.
++// DoS's text canvases reach a sprite tile left of their start through a 16-bit x that wrapped, so 256 KiB further on.
++// The span of the part an address lies in, or 0 outside them (the LCDC banks)
++static uint32_t MirrorSpan(uint32_t address, uint32_t *window) {
++    if (address < 0x06200000) {
++        *window = 0x06200000;
++        return 0x80000;
++    }
++    if (address < 0x06400000) {
++        *window = 0x06400000;
++        return 0x20000;
++    }
++    if (address < 0x06600000) {
++        *window = 0x06600000;
++        return 0x40000;
++    }
++    if (address < 0x06800000) {
++        *window = 0x06800000;
++        return 0x20000;
++    }
++    return 0;
++}
++
++// Maps a bank where the CPU sees it and at each of its mirrors, or gives those places back to memory of their own
++static bool MapBank(int bank, uint32_t address, bool map) {
++    uint32_t window = 0;
++    const uint32_t span = MirrorSpan(address, &window);
++    const uint32_t start = window - 0x200000;
++    const uint32_t first = span != 0 ? start + (address - start) % span : address;
++    const uint32_t end = span != 0 ? window : address + 1;
++
++    for (uint32_t at = first; at < end; at += span != 0 ? span : 1) {
++        void *done = map ? mmap((void *)(uintptr_t)at, sBanks[bank].size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED,
++                                sFile, sBanks[bank].offset)
++                         : mmap((void *)(uintptr_t)at, sBanks[bank].size, PROT_READ | PROT_WRITE,
++                                MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
++        if (done == MAP_FAILED) {
++            return false;
++        }
++    }
++    return true;
++}
++
++// dos-mister: the banks whose control bytes changed alone, as DoS moves one of them away and back every frame, and each
++// mapping made anew costs the MiSTer's CPU tens of microseconds. False when the whole has to be mapped: VRAM closed, or
++// banks lying over one another
++static bool RemapChanged(void) {
++    static bool mapped;
++    uint32_t was[PC_VRAM_BANK_COUNT], now[PC_VRAM_BANK_COUNT];
++
++    if (!mapped || sClosed) {
++        mapped = true;
++        return false;
++    }
++    for (int bank = 0; bank < PC_VRAM_BANK_COUNT; bank++) {
++        was[bank] = CpuAddress(bank, sMappedRegs[sBanks[bank].cntIndex]);
++        now[bank] = CpuAddress(bank, Cnt(bank));
++        for (int other = 0; other < bank; other++) {
++            if ((was[bank] != 0 && was[other] != 0 && was[bank] < was[other] + sBanks[other].size &&
++                 was[other] < was[bank] + sBanks[bank].size) ||
++                (now[bank] != 0 && now[other] != 0 && now[bank] < now[other] + sBanks[other].size &&
++                 now[other] < now[bank] + sBanks[bank].size)) {
++                return false;
++            }
++        }
++    }
++    for (int bank = 0; bank < PC_VRAM_BANK_COUNT; bank++) {
++        if (was[bank] != now[bank] && was[bank] != 0 && !MapBank(bank, was[bank], false)) {
++            return false;
++        }
++    }
++    for (int bank = 0; bank < PC_VRAM_BANK_COUNT; bank++) {
++        if (was[bank] != now[bank] && now[bank] != 0 && !MapBank(bank, now[bank], true)) {
++            return false;
++        }
++        sMappedRegs[sBanks[bank].cntIndex] = Cnt(bank);
++    }
++    return true;
++}
++
++void (*pc_vram_texture_guard)(int bank);
++
+ static bool Remap(void) {
++    // dos-mister: a texture bank taken away, for the game to write to, while the GPU's thread may still read it
++    for (int bank = PC_VRAM_A; bank <= PC_VRAM_D && pc_vram_texture_guard != NULL; bank++) {
++        const uint8_t was = sMappedRegs[sBanks[bank].cntIndex];
++        if ((was & 0x87) == 0x83 && was != Cnt(bank)) {
++            pc_vram_texture_guard(bank);
++        }
++    }
++    if (RemapChanged()) {
++        return true;
++    }
++    sClosed = false;
+     // Where no bank is, the CPU sees memory of its own, which reads 0 until written
+     if (mmap((void *)VRAM_ADDRESS, VRAM_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1,
+              0) == MAP_FAILED) {
+@@ -107,8 +203,7 @@ static bool Remap(void) {
+         uint8_t cnt = Cnt(bank);
+         uint32_t address = CpuAddress(bank, cnt);
+         sMappedRegs[sBanks[bank].cntIndex] = cnt;
+-        if (address != 0 && mmap((void *)(uintptr_t)address, sBanks[bank].size, PROT_READ | PROT_WRITE,
+-                                 MAP_SHARED | MAP_FIXED, sFile, sBanks[bank].offset) == MAP_FAILED) {
++        if (address != 0 && !MapBank(bank, address, true)) {
+             return false;
+         }
+     }
+@@ -138,6 +233,7 @@ bool pc_vram_reset(void) {
+ void pc_vram_register_access(uintptr_t addr) {
+     if (addr >= VRAMCNT_FIRST && addr <= VRAMCNT_LAST) {
+         sPending = true;
++        sClosed = true;
+         mprotect((void *)VRAM_ADDRESS, VRAM_SIZE, PROT_NONE);
+     }
+ }
+diff --git a/host/vram.h b/host/vram.h
+index 9ee9ff8..55d860b 100644
+--- a/host/vram.h
++++ b/host/vram.h
+@@ -40,6 +40,9 @@ void pc_vram_sync(void);
+ bool pc_vram_handle_fault(uintptr_t address);
+ 
+ // A bank's own memory, which display capture writes too, and its control byte
++// Called before a bank that held 3D textures is mapped elsewhere, when set
++extern void (*pc_vram_texture_guard)(int bank);
++
+ uint8_t *pc_vram_bank(PcVramBank bank);
+ uint8_t pc_vram_bank_cnt(PcVramBank bank);
+ 
+diff --git a/sdk/nitro/arm7/snd.c b/sdk/nitro/arm7/snd.c
+index b6a3fd8..17e3c06 100644
+--- a/sdk/nitro/arm7/snd.c
++++ b/sdk/nitro/arm7/snd.c
+@@ -60,8 +60,15 @@ static void SetChannelTimer(int ch, u32 timer) {
+     pc_snd_reg_write(SND_REG_TMR(ch), 0x10000 - timer, 2);
+ }
+ 
++// dos-mister: the sound the ARM9 plays on channels of its own, which in DoS is the opening video's, comes from the
++// game at full volume (127, no data shift), as loud as a channel goes, against music near a sixth of that: it is played
++// 12 dB lower, a data shift of 2 more where the game asks for none
++static u32 ArmChannelVolume(u32 volumeAndShift) {
++    return (volumeAndShift & 0x300) == 0 ? volumeAndShift | 0x200 : volumeAndShift;
++}
++
+ static void SetChannelVolume(int ch, u32 volumeAndShift) {
+-    SetCntBits(ch, volumeAndShift, SND_CNT_VOLUME_MASK);
++    SetCntBits(ch, ArmChannelVolume(volumeAndShift), SND_CNT_VOLUME_MASK);
+ }
+ 
+ // The pan a channel the ARM9 drives is given, which a master pan replaces
+@@ -87,8 +94,8 @@ static void SetCaptures(u32 mask, BOOL start) {
+ // place of its SAD register
+ static void SetupChannelPcm(const u32 *arg, const void *data) {
+     int ch = (int)(arg[0] & 0xffff);
+-    u32 cnt = (arg[2] >> 24 & 0x7f) | (arg[2] >> 22 & 3) << 8 | ChannelPan(arg[3] >> 16 & 0x7f) << SND_CNT_PAN_SHIFT |
+-              (arg[3] >> 26 & 3) << 27 | (arg[3] >> 24 & 3) << 29;
++    u32 cnt = ArmChannelVolume((arg[2] >> 24 & 0x7f) | (arg[2] >> 22 & 3) << 8) |
++              ChannelPan(arg[3] >> 16 & 0x7f) << SND_CNT_PAN_SHIFT | (arg[3] >> 26 & 3) << 27 | (arg[3] >> 24 & 3) << 29;
+ 
+     pc_snd_reg_write(SND_REG_CNT(ch), 0, 4);
+     pc_host->sound_set_source((unsigned int)ch, data);
+@@ -113,9 +120,24 @@ static void SetAlarms(u32 mask, BOOL start) {
+     }
+ }
+ 
+-static void RunAlarms(unsigned long long now) {
++// dos-mister: DoS's opening video fills, on each alarm of its stream, the block of the ring the channel is just
++// starting, which on a DS is written within microseconds, ahead of the samples played. Here alarms go off on the
++// driver's timer, 5.2 ms apart, and the game takes them later still, so the start of each block played old samples, a
++// crackle 128 times a second. A periodic alarm goes off two periods early: the block it fills was last played three
++// blocks before, so it is written ahead of the channel either way
++static unsigned long long AlarmLead(const Alarm *alarm) {
++#if !defined(SDK_THREAD_INFINITY)
++    return alarm->period * 2;
++#else
++    (void)alarm;
++    return 0;
++#endif
++}
++
++static void RunAlarms(unsigned long long time) {
+     for (int i = 0; i < SND_ALARM_COUNT; i++) {
+         Alarm *alarm = &sAlarms[i];
++        const unsigned long long now = time + AlarmLead(alarm);
+         if (!alarm->active || now < alarm->next) {
+             continue;
+         }
+@@ -137,11 +159,25 @@ static void Execute(const SNDCommand *command) {
+     const uintptr_t *ptr = command->arg;
+     const u32 arg[4] = {(u32)ptr[0], (u32)ptr[1], (u32)ptr[2], (u32)ptr[3]};
+ 
+-    switch (command->id) {
++    u32 id = (u32)command->id;
++
++#if !defined(SDK_THREAD_INFINITY)
++    // NitroSDK before 3.0 (dos-mister: DoS) has no SND_COMMAND_PREPARE_SEQ and SND_COMMAND_START_PREPARED_SEQ, so
++    // its commands from SND_COMMAND_PAUSE_SEQ on are numbered two lower
++    if (id >= SND_COMMAND_PREPARE_SEQ) {
++        id += 2;
++    }
++#endif
++    switch (id) {
+     case SND_COMMAND_SHARED_WORK:
+         sSharedWork = (SNDSharedWork *)ptr[0];
+         pc_snd_seq_set_shared_work(sSharedWork);
+         break;
++    case SND_COMMAND_START_SEQ:
++        // Prepared and started at once: how NitroSDK before 3.0 starts every sequence (dos-mister)
++        pc_snd_seq_prepare((int)arg[0], (const void *)ptr[1], arg[2], (const SNDBankData *)ptr[3]);
++        pc_snd_seq_start((int)arg[0]);
++        break;
+     case SND_COMMAND_STOP_SEQ:
+         pc_snd_seq_stop((int)arg[0]);
+         break;
+diff --git a/sdk/nitro/os/os_context.c b/sdk/nitro/os/os_context.c
+index 4254dec..64764ee 100644
+--- a/sdk/nitro/os/os_context.c
++++ b/sdk/nitro/os/os_context.c
+@@ -50,6 +50,12 @@ static ContextFiber *Find(OSContext *context) {
+ static void Start(void *arg) {
+     ContextFiber *entry = arg;
+ 
++#if !defined(SDK_THREAD_INFINITY)
++    // NitroSDK before 3.0 (dos-mister: DoS): OS_CreateThread writes the thread's argument and the function it returns
++    // to straight into the context's r0 and lr, with no OSi_SetContextCall
++    entry->arg = (void *)(uintptr_t)entry->context->r[0];
++    entry->returnTo = (void (*)(void))(uintptr_t)entry->context->lr;
++#endif
+     pc_os_set_cpsr_irq(entry->context->cpsr & 0x80);
+     entry->func(entry->arg);
+     if (entry->returnTo != NULL) {
+diff --git a/sdk/nitro/os/os_interrupt.c b/sdk/nitro/os/os_interrupt.c
+index 29585be..ca3884f 100644
+--- a/sdk/nitro/os/os_interrupt.c
++++ b/sdk/nitro/os/os_interrupt.c
+@@ -155,6 +155,16 @@ static u32 LowestBit(u32 bits) {
+ static void SwitchToReadyThread(void);
+ 
+ static void FinishHandler(void) {
++#if !defined(SDK_THREAD_INFINITY)
++    // NitroSDK before 3.0 (dos-mister: DoS): the threads waiting in OS_WaitIrq are bits of a mask, which the game's own
++    // OS_WakeupThread makes ready. With the IRQ depth raised it only asks for the switch, which comes below
++    if (OSi_IrqThreadQueue != 0) {
++        OSi_ThreadInfo.irqDepth++;
++        OS_WakeupThread(&OSi_IrqThreadQueue);
++        OSi_ThreadInfo.irqDepth--;
++        OSi_ThreadInfo.isNeedRescheduling = TRUE;
++    }
++#else
+     if (OSi_IrqThreadQueue.head != NULL) {
+         OSThread *thread = OSi_IrqThreadQueue.head;
+ 
+@@ -169,6 +179,7 @@ static void FinishHandler(void) {
+         OSi_IrqThreadQueue.head = OSi_IrqThreadQueue.tail = NULL;
+         OSi_ThreadInfo.isNeedRescheduling = TRUE;
+     }
++#endif
+     if (OSi_ThreadInfo.isNeedRescheduling) {
+         OSi_ThreadInfo.isNeedRescheduling = FALSE;
+         SwitchToReadyThread();

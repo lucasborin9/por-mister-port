@@ -1,0 +1,40 @@
+# Never commit game data
+*.nds
+*.sav
+Roms/
+
+# Build output
+build/
+generated/
+dist/
+*.o
+*.rbf
+*.nss
+
+# Decompilation workspace: only decomp/config (addresses, names) is ours to commit
+decomp/extracted/
+decomp/build/
+decomp/*.log
+
+# Local test output and caches
+__pycache__/
+*.pyc
+profile-live-*.log
+pcprof-live-*.txt
+
+# What run_dos.sh leaves for sending back
+dos-*.log
+dos-*.inputs
+dos-*.profile
+dos-*.sav
+dos-*.frames
+dos-*.driver
+por-*.log
+por-*.inputs
+por-*.profile
+por-*.sav
+por-*.frames
+por-*.driver
+
+# Local details for Claude (network address, paths)
+CLAUDE.local.md

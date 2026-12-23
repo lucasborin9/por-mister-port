@@ -1,0 +1,2 @@
+# The SDK launcher's table: the name MiSTer loads the Pinedra core under (the shortcut's setname)|what it starts
+CV Dawn of Sorrow|play.sh
