@@ -8,18 +8,18 @@
 set -euo pipefail
 
 PORT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-SRC="${DOS_SRC:-$HOME/dos-mister/src}"
-ROM="${1:-$SRC/Roms/Castlevania - Dawn of Sorrow (USA).nds}"
-ROM_SHA1="47530ff87e608f88105a314fdf36dc385f8dec94"   # Dawn of Sorrow (USA), ACVE
+SRC="${POR_SRC:-$HOME/por-mister/src}"
+ROM="${1:-$SRC/Roms/Castlevania - Portrait of Ruin (USA).nds}"
+ROM_SHA1="382602e3615b2282eead584014125e71b5b0f033"   # Portrait of Ruin (USA), ACBE
 W="$PORT/decomp"
 
-# Pinned ds-decomp (same version the upstream recomp uses, Linux build).
-DSD="${DSD:-$SRC/cdos-nintendods-recomp/toolchains/dsd-linux/dsd}"
+# Pinned ds-decomp (the version DoS used, Linux build).
+DSD="${DSD:-$SRC/tools/dsd}"
 DSD_URL="https://github.com/AetiasHax/ds-decomp/releases/download/v0.12.1/dsd-linux-x86_64"
 DSD_SHA256="256edde804dd8e5d7bc4c0e4187f85244ee4cd1f42bb427502e01fda6af43ceb"
 
 [[ -f "$ROM" ]] || { echo "ROM not found: $ROM (supply your own dump)" >&2; exit 1; }
-echo "$ROM_SHA1  $ROM" | sha1sum -c --quiet - || { echo "Wrong ROM: need Dawn of Sorrow (USA), SHA-1 $ROM_SHA1" >&2; exit 1; }
+echo "$ROM_SHA1  $ROM" | sha1sum -c --quiet - || { echo "Wrong ROM: need Portrait of Ruin (USA), SHA-1 $ROM_SHA1" >&2; exit 1; }
 
 if [[ ! -x "$DSD" ]]; then
   mkdir -p "$(dirname "$DSD")"
