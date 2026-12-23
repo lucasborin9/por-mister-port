@@ -1,25 +1,25 @@
-// dos-mister: the DoS module's start (docs/native-port-plan.md, M4).
+// por-mister: the PoR module's start (DoS's docs/native-port-plan.md, M4; this repo's docs/native-port-plan.md).
 //
 // The game's own ARM code runs in place at its DS addresses, read from the player's ROM at start; NitroSDK-PC's SDK
 // layer and the decompiled C in this module take over function by function. NitroMain here does what the DS's boot
 // and the game's crt0 do before the game's main:
-//   - the ARM9 binary from the ROM to main RAM (DoS's is not compressed), its autoloads (ITCM, DTCM) and BSS cleared
-//   - the entry of each function the module replaces patched to jump to its C (dos_patches, made by
-//     tools/dos_module/gen_glue.py), through the host's jump page below ITCM (port/nsp_mister/nsp_mister.c)
+//   - the ARM9 binary from the ROM to main RAM (PoR's is not compressed), its autoloads (ITCM, DTCM) and BSS cleared
+//   - the entry of each function the module replaces patched to jump to its C (por_patches, made by
+//     tools/por_module/gen_glue.py), through the host's jump page below ITCM (port/nsp_mister/nsp_mister.c)
 //   - the instruction cache cleared over the code, then crt0's own last steps and the game's main.
 // crt0's CP15 and IRQ vector setup are left out: the host stands in for that hardware.
 
-#include "dos_module.h"
+#include "por_module.h"
 
 #include <stdio.h>
 
-// DoS (USA, ACVE) as the decomp config describes it (decomp/extracted/arm9/arm9.yaml, decomp/config/arm9)
-#define GAME_CODE 0x45564341u    // "ACVE"
-#define MODULE_PARAMS 0x02000b00u // build_info: autoload list, its end, autoload data, BSS start and end
-#define CRT0_INIT 0x02075f18u     // the C runtime's setup that crt0 calls
-#define CRT0_STARTUP 0x02000afcu  // NitroStartUp, empty in DoS
-#define CRT0_SINIT 0x02076100u    // the static initializers
-#define GAME_MAIN 0x02000b24u     // the game's NitroMain
+// Portrait of Ruin (USA, ACBE) as the decomp config describes it (decomp/extracted/arm9/arm9.yaml, decomp/config/arm9)
+#define GAME_CODE 0x45424341u    // "ACBE"
+#define MODULE_PARAMS 0x02000b5cu // build_info: autoload list, its end, autoload data, BSS start and end
+#define CRT0_INIT 0x020be288u     // the C runtime's setup that crt0 calls
+#define CRT0_STARTUP 0x02000b58u  // NitroStartUp, empty in PoR
+#define CRT0_SINIT 0x020be3ecu    // the static initializers
+#define GAME_MAIN 0x02000c3cu     // the game's NitroMain
 
 #define JUMP_PAGE 0x01ff0000u
 #define JUMP_PAGE_SIZE 0x2000u // the rest of the page is the host's (port/nsp_mister/gx_ports.c)
@@ -46,7 +46,7 @@ static unsigned int Read32(unsigned int offset) {
     return v;
 }
 
-void dos_clear_code_cache(unsigned int start, unsigned int end) {
+void por_clear_code_cache(unsigned int start, unsigned int end) {
     __builtin___clear_cache((char *)(PcAddress)start, (char *)(PcAddress)end);
 }
 
@@ -59,7 +59,7 @@ static int IsPort(unsigned int address) {
 }
 #define GX_ALIAS 0x07000000u // DOS_GX_ALIAS
 
-void dos_redirect_gx_ports(unsigned int start, unsigned int end) {
+void por_redirect_gx_ports(unsigned int start, unsigned int end) {
     for (unsigned int at = (start + 3u) & ~3u; at + 4u <= end; at += 4) {
         unsigned int code = *(const unsigned int *)(PcAddress)at;
         // LDR Rd, [PC, #+-offset]
@@ -79,9 +79,9 @@ void dos_redirect_gx_ports(unsigned int start, unsigned int end) {
 }
 
 // Where the ROM's overlays go in memory, from its overlay table: that is how an overlay that has just been loaded is
-// told from data (dos_bios.c). FS_ClearOverlayImage invalidates the instruction cache before the overlay is read, so
+// told from data (por_bios.c). FS_ClearOverlayImage invalidates the instruction cache before the overlay is read, so
 // that is too early to change its code; FS_StartOverlay flushes exactly the overlay's image once it is in place
-#define MAX_OVERLAYS 64u
+#define MAX_OVERLAYS 128u // PoR has 119
 static struct {
     unsigned int start, size;
 } sOverlays[MAX_OVERLAYS];
@@ -96,12 +96,12 @@ static void ReadOverlayTable(void) {
     }
 }
 
-int dos_is_overlay(unsigned int start, unsigned int size) {
+int por_is_overlay(unsigned int start, unsigned int size) {
     for (unsigned int i = 0; i < sOverlayCount; i++) {
         if (sOverlays[i].start == start && sOverlays[i].size == size) {
             // In the log, to tell which parts of the game a run went through
             char line[64];
-            snprintf(line, sizeof line, "dos: overlay %u loaded", i);
+            snprintf(line, sizeof line, "por: overlay %u loaded", i);
             pc_host->log(line);
             return 1;
         }
@@ -111,18 +111,18 @@ int dos_is_overlay(unsigned int start, unsigned int size) {
 
 static void Fail(const char *message) {
     pc_host->log(message);
-    pc_host->unimplemented("DoS module start");
+    pc_host->unimplemented("PoR module start");
 }
 
 // The ARM9 binary and its autoloads, as the DS's boot and crt0 place them
 static int Load(void) {
     if (Read32(0x0c) != GAME_CODE) {
-        Fail("dos: this ROM is not Castlevania: Dawn of Sorrow (USA)");
+        Fail("por: this ROM is not Castlevania: Portrait of Ruin (USA)");
         return 0;
     }
     unsigned int romOffset = Read32(0x20), ram = Read32(0x28), size = Read32(0x2c);
     if (!pc_host->rom_read(romOffset, (void *)(PcAddress)ram, size)) {
-        Fail("dos: reading the ARM9 binary failed");
+        Fail("por: reading the ARM9 binary failed");
         return 0;
     }
     const unsigned int *params = (const unsigned int *)(PcAddress)MODULE_PARAMS;
@@ -157,10 +157,10 @@ static void PatchThumb(unsigned int addr, unsigned int slot) {
 
 static void Patch(void) {
     unsigned int slot = JUMP_PAGE;
-    for (unsigned int i = 0; i < dos_patch_count; i++) {
-        const DosPatch *p = &dos_patches[i];
+    for (unsigned int i = 0; i < por_patch_count; i++) {
+        const PorPatch *p = &por_patches[i];
         if (slot + JUMP_SLOT > JUMP_PAGE + JUMP_PAGE_SIZE) {
-            Fail("dos: the jump page is full");
+            Fail("por: the jump page is full");
             return;
         }
         volatile unsigned int *w = (volatile unsigned int *)(PcAddress)slot;
@@ -177,7 +177,7 @@ static void Patch(void) {
         }
         slot += JUMP_SLOT;
     }
-    dos_clear_code_cache(JUMP_PAGE, slot);
+    por_clear_code_cache(JUMP_PAGE, slot);
 }
 
 void NitroMain(void) {
@@ -185,15 +185,15 @@ void NitroMain(void) {
         return;
     }
     ReadOverlayTable();
-    dos_redirect_gx_ports(0x01ff8000u, 0x02000000u);
-    dos_redirect_gx_ports(Read32(0x28), Read32(0x28) + Read32(0x2c));
+    por_redirect_gx_ports(0x01ff8000u, 0x02000000u);
+    por_redirect_gx_ports(Read32(0x28), Read32(0x28) + Read32(0x2c));
     Patch();
-    dos_clear_code_cache(0x01ff8000u, 0x02000000u);
-    dos_clear_code_cache(0x02000000u, 0x02400000u);
-    pc_host->log("dos: game code loaded and patched, starting it");
+    por_clear_code_cache(0x01ff8000u, 0x02000000u);
+    por_clear_code_cache(0x02000000u, 0x02400000u);
+    pc_host->log("por: game code loaded and patched, starting it");
     ((void (*)(void))(PcAddress)CRT0_INIT)();
     ((void (*)(void))(PcAddress)CRT0_STARTUP)();
     ((void (*)(void))(PcAddress)CRT0_SINIT)();
     ((void (*)(void))(PcAddress)GAME_MAIN)();
-    Fail("dos: the game's main returned");
+    Fail("por: the game's main returned");
 }

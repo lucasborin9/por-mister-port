@@ -6,7 +6,7 @@
 // The host's software frame (256 x 384, both screens, ABGR8888) goes to the MiSTer presenter
 // (port/mister/mister_present.c: Pinedra GL, HDMI/CRT layouts, the MiSTer's controller as an SDL virtual gamepad),
 // and its mixed sound to /dev/MrAudio through the same file. NitroSDK-PC's host calls these from video.c and sound.c
-// when built with -DDOS_MISTER (patches/nitrosdk-pc-dos.patch). Turned on by DOS_MISTER_PINEDRA=1.
+// when built with -DDOS_MISTER (patches/nitrosdk-pc-por.patch). Turned on by DOS_MISTER_PINEDRA=1.
 #include "gpu_frame.h"
 #include "mister_present.h"
 
@@ -30,7 +30,7 @@
 #define DS_W 256
 #define DS_H 192
 
-// The DoS module's jump page (port/dos_module/dos_boot.c, docs/native-port-plan.md M4): just below ITCM, free in the
+// The DoS module's jump page (port/por_module/por_boot.c, docs/native-port-plan.md M4): just below ITCM, free in the
 // DS's map and within one ARM or Thumb-2 branch of all of main RAM and ITCM, where the game's patched functions jump
 // on to the module's C. Mapped before anything else, as the module has no system calls of its own.
 #define DOS_JUMP_PAGE 0x01ff0000u

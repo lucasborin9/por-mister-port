@@ -1,3 +1,9 @@
 # Portrait of Ruin library names set by hand: "address name # evidence". tools/decomp/name_por.sh adds these to the
 # names dosmatch.py found (and passed its check), and libalign.py takes all of them as fixed.
 0x0209c868 DC_FlushRange   # 88% like DoS's DC_FlushRange; lies between DC_StoreRange (0x0209c84c, exact) and DC_WaitWriteBufferEmpty (0x0209c88c), OS_cache.c's order
+0x020a5d98 CARD_IsAvailable   # returns card.flag (+0x114) != 0, as DoS's CARD_IsAvailable (86% match); libalign's CARDi_TryWaitAsync would test the busy bit
+0x0209ce58 OS_GetDTCMAddress   # mrc p15 c9,c1 (DTCM region) & 0xFFFFF000; libalign's DLAddFront (weak C match) can't hold a CP15 read
+0x0209ce8c OS_SetDPermissionsForProtectionRegion   # mrc/mcr p15 c5,c0,2 (data access permissions): clears r0's bits, sets r1's
+0x0209cea8 OS_SetProtectionRegion2   # mcr p15 c6,c2 (region 2), between OS_SetProtectionRegion1 and OS_GetProtectionRegion1; OS_InitArenaEx calls it after region 1
+0x020a68d8 CARDi_ReadRom   # right after CARD_Init as in DoS; calls CARD_CheckEnabled, OS_DisableInterrupts, OS_SleepThread, OS_RestoreInterrupts, MI_StopDma, the DMA read, CARDi_SetTask and the read callback in DoS's order
+0x020a5d38 CARD_UnlockBackup   # the same instructions as DoS's CARD_UnlockBackup (r1 = 2, to CARDi_UnlockResource); DoS's CARD_LockBackup has the same shape, so dosmatch left both

@@ -70,3 +70,30 @@ dsd warns only about calls inside ITCM that land on labels, which it makes exter
   - All 4 veneered functions are found: OS_EnableIrqMask, OS_IrqDummy, OS_SetIrqFunction and OS_WakeupThread.
     The 3 veneered variables (OS_IRQTable, OSi_IrqThreadQueue, OSi_ThreadInfo) are found from the functions that use
     them when the module is built.
+
+## First boot on the PC (2026-12-23; host and module under qemu-arm in `por-mister-build`)
+The module is `port/por_module` (DoS's, with PoR's crt0 addresses: module params 0x02000B5C, C runtime init 0x020BE288,
+NitroStartUp 0x02000B58, static initializers 0x020BE3EC, NitroMain 0x02000C3C, room for 128 overlays). It is built at
+SDK 3.1 and has 131 patches, 6 veneers and 3 stubs, the same three as DoS's. The faults, in order:
+1. **SIGILL at 0x0209CEA8:** SDK 3's OS_InitArenaEx sets CP15 protection region 2 and the data permissions, which DoS
+   never did. Named OS_SetProtectionRegion2, OS_SetDPermissionsForProtectionRegion and OS_GetDTCMAddress (0x0209CE58,
+   which libalign had as DLAddFront). The layer's no-op setters, or `por_nothing`, take them.
+2. **Hang with black screens, no overlay loaded:** the FS waited for card reads. CARDi_ReadRom (0x020A68D8) was named
+   but not checked, so the game's own card DMA ran. Named by hand and patched to the layer, as in DoS.
+3. **Segfault at 0xAD0 in FS_InitFile:** a thread started with a NULL argument. The game's own SDK 3.1
+   OS_CreateThread writes the argument and the return address into the context's r0 and lr, as 2.0 did. The layer
+   took them from there only for SDK < 3. Now it takes them whenever OSi_SetContextCall didn't set them
+   (`sdk/nitro/os/os_context.c`).
+4. **Black screens, main thread asleep in CARDi_LockResource:** SDK 3 inlines CARD_LockBackup into the game's
+   CARDi_LockResource, while CARD_UnlockBackup went to the layer's no-op. The game's lock was never released, so
+   the next save waited forever. The game's CARDi_LockResource and CARDi_UnlockResource are no-ops now, like the layer's.
+
+Also found: PoR's WMStatus is 0x7C0 bytes (DoS: 0x7B8). CARD_IsAvailable is at 0x020A5D98, where libalign had
+CARDi_TryWaitAsync. The backup wait is 0x020A5DB4, patched to the layer's CARD_WaitBackupAsync as in DoS. The patched set
+otherwise follows DoS's. The tick, OS_IsAlarmAvailable and five C library functions stay the game's own code
+(`keep_native.txt`).
+
+**Result:** the game creates its save, then shows "Licensed by Nintendo", the Konami and Actimagine logos and the
+ESRB online notice, loading overlays 0, 1, 5–9, 25–28 and 39 on the way. The emulated-driver run (`emur.sh`) holds
+60 fps under qemu at about 5 ms of CPU a frame. Its screenshots come out black, because the host's screenshot hook
+reads the software frame, which the GPU path doesn't fill. Pictures come from `swrun.sh`, the software renderer.

@@ -5,8 +5,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// How far above the I/O registers the ports' alias lies. The same in port/dos_module/dos_boot.c and in the host's
-// dma.c (patches/nitrosdk-pc-dos.patch)
+// How far above the I/O registers the ports' alias lies. The same in port/por_module/por_boot.c and in the host's
+// dma.c (patches/nitrosdk-pc-por.patch)
 #define DOS_GX_ALIAS 0x07000000u
 
 // From the host's SIGSEGV handler: whether the fault was the game reaching a port, now taken care of

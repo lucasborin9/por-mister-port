@@ -1,4 +1,4 @@
-// dos-mister: what the DoS module needs from a runtime that it has no C library for.
+// por-mister: what the PoR module needs from a runtime that it has no C library for.
 
 #include <stdarg.h>
 #include <stdio.h>

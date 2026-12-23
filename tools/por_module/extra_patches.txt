@@ -1,0 +1,75 @@
+# Game functions patched to a C function of another name (tools/por_module/gen_glue.py): the game's name, or its
+# address as 0x... where the decomp hasn't named it, then the module's function (port/por_module or NitroSDK-PC's SDK
+# layer). One pair a line; '#' starts a comment. These win over a same-name patch.
+
+# The BIOS stubs (Thumb, 4-6 bytes, a SWI each): to the SDK layer's SVC_ functions or port/por_module/por_bios.c
+WaitByLoop                          SVC_WaitByLoop
+CpuSet                              SVC_CpuSet
+CpuFastSet                          SVC_CpuSetFast
+Sqrt                                SVC_Sqrt
+GetCRC16                            SVC_GetCRC16
+BitUnPack                           SVC_UnpackBits
+LZ77UnCompReadNormalWrite8bit       MI_UncompressLZ8
+RLUnCompReadNormalWrite8bit         por_bios_rl_uncomp8
+LZ77UnCompReadByCallbackWrite16bit  por_bios_unused_lz_callback
+RLUnCompReadByCallbackWrite16bit    por_bios_unused_rl_callback
+HuffUnCompReadByCallback            por_bios_unused_huff
+VBlankIntrWait                      por_bios_vblank_intr_wait
+IntrWait                            por_bios_intr_wait
+Halt                                por_bios_halt
+Div                                 por_bios_div
+Mod                                 por_bios_mod
+IsDebugger                          por_bios_is_debugger
+SoftReset                           por_bios_soft_reset
+
+# The cache (CP15): the instruction cache cleared where code may have been written; the rest has nothing to do
+IC_InvalidateRange                  por_ic_invalidate_range
+DC_FlushRange                       por_dc_flush_range
+DC_StoreAll                         por_cache_nothing
+DC_FlushAll                         por_cache_nothing
+DC_InvalidateRange                  por_cache_nothing
+DC_StoreRange                       por_cache_nothing
+DC_WaitWriteBufferEmpty             por_cache_nothing
+
+# SDK 3.1's WMStatus is 0x7C0 bytes (what the game's WM_ReadStatus copies); SDK 4.2's is larger (it overran DoS's
+# buffer on its stack)
+WM_ReadStatus                       por_wm_read_status
+
+# The GBA slot's CTRDG_Init (0x020B019C) waits on the ARM7's CTRDG service, which NitroSDK-PC's ARM7 doesn't have
+CTRDG_Init                          por_ctrdg_init
+
+# The game's variables that NitroSDK-PC's SDK layer uses ("data NAME ADDRESS"), unnamed in the decomp
+data OSi_ThreadInfo                 0x021c9e6c   # OSi_RescheduleThread (0x0209B91C): +2 irqDepth, +0xC switchCallback (SDK 3)
+data OSi_IrqThreadQueue             0x027c15e0   # DTCM, the queue OS_WaitIrq (0x0209A348) sleeps on
+data OS_IRQTable                    0x027c1580   # DTCM, OS_SetIrqFunction's (0x0209A728) table
+
+# Logged on the way to the SDK layer's, to tell which check of the game's failed
+OS_Terminate                        por_os_terminate
+
+# CP15 reads (privileged): what the hardware holds after NitroSDK's start
+OS_GetProtectionRegion1             por_os_get_protection_region1
+
+# The GBA slot, empty: the header read and the cartridge test answer as for no cartridge
+0x020afd30                          por_ctrdg_none   # reads the header from 0x08000000 for the CTRDG queries (DoS 0x0206B150, same code)
+CTRDG_IsAgbCartridge                por_ctrdg_none
+
+# Starting a DMA channel (MIi_DmaSetParams and its _wait and _noInt variants, in ITCM): the transfer done at once.
+# The same code as DoS's, 0x38 bytes higher
+0x01ffe294                          por_dma_set_params   # _wait_noInt; both waits put a dummy on channel 0 after it
+0x01ffe2f4                          por_dma_set_params   # _noInt
+0x01ffe32c                          por_dma_set_params   # _wait
+0x01ffe3a0                          por_dma_set_params   # callbacks: the DMA's interrupt, or the 3D FIFO's
+
+# The game's backup wait (named CARDi_WaitAsync; SDK 3's CARD_WaitBackupAsync wraps it): sleeps while busy (flag 4) and
+# returns result == success. As in DoS (0x02067D7C), the layer's wait stands in, since the layer's request sets the
+# layer's state, not the game's
+0x020a5db4                          CARD_WaitBackupAsync
+
+# CP15's data access permissions (privileged), which SDK 3's OS_InitArenaEx sets: the module's memory has no regions
+OS_SetDPermissionsForProtectionRegion   por_cache_nothing
+
+# The card's locks: the SDK layer's are no-ops (one owner, no ARM7 to share the card with), and SDK 3 inlines
+# CARD_LockBackup into the game's own CARDi_LockResource while CARD_UnlockBackup goes to the layer: with the game's lock
+# taken and never released, the next save stopped in CARDi_LockResource. Both of the game's are no-ops too
+CARDi_LockResource                  por_nothing
+CARDi_UnlockResource                por_nothing

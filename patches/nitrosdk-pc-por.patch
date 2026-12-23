@@ -2046,19 +2046,20 @@ index b6a3fd8..17e3c06 100644
          pc_snd_seq_stop((int)arg[0]);
          break;
 diff --git a/sdk/nitro/os/os_context.c b/sdk/nitro/os/os_context.c
-index 4254dec..64764ee 100644
+index 4254dec..68e2db4 100644
 --- a/sdk/nitro/os/os_context.c
 +++ b/sdk/nitro/os/os_context.c
-@@ -50,6 +50,12 @@ static ContextFiber *Find(OSContext *context) {
+@@ -50,6 +50,13 @@ static ContextFiber *Find(OSContext *context) {
  static void Start(void *arg) {
      ContextFiber *entry = arg;
  
-+#if !defined(SDK_THREAD_INFINITY)
-+    // NitroSDK before 3.0 (dos-mister: DoS): OS_CreateThread writes the thread's argument and the function it returns
-+    // to straight into the context's r0 and lr, with no OSi_SetContextCall
-+    entry->arg = (void *)(uintptr_t)entry->context->r[0];
-+    entry->returnTo = (void (*)(void))(uintptr_t)entry->context->lr;
-+#endif
++    // dos-mister/por-mister: a game's own OS_CreateThread (DoS's NitroSDK 2.0, PoR's 3.1) writes the thread's argument
++    // and the function it returns to straight into the context's r0 and lr, with no OSi_SetContextCall. Where that
++    // didn't run, the context's registers are those values. Where it did, they hold the same values in 32 bits
++    if (entry->arg == NULL && entry->returnTo == NULL) {
++        entry->arg = (void *)(uintptr_t)entry->context->r[0];
++        entry->returnTo = (void (*)(void))(uintptr_t)entry->context->lr;
++    }
      pc_os_set_cpsr_irq(entry->context->cpsr & 0x80);
      entry->func(entry->arg);
      if (entry->returnTo != NULL) {

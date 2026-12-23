@@ -1,5 +1,5 @@
 # Game functions that stay the game's own ARM code even though the DoS module defines the same name
-# (tools/dos_module/gen_glue.py). One name a line; '#' starts a comment.
+# (tools/por_module/gen_glue.py). One name a line; '#' starts a comment.
 
 # NitroSDK-PC's overlay steps assume every overlay is code built into the module. DoS's overlays are its own ARM code,
 # read from the ROM into memory by its own FS code, which these steps do
@@ -19,7 +19,7 @@ memchr
 strlen
 vsnprintf
 
-# The SDK's printf family: the module's own (port/dos_module/dos_runtime.c) is only for the SDK layer's log lines; the
+# The SDK's printf family: the module's own (port/por_module/por_runtime.c) is only for the SDK layer's log lines; the
 # game's calls (OS_VSPrintf at 0x0205EF38 took other arguments) stay with the game's own
 OS_VSPrintf
 OS_VSNPrintf
@@ -36,3 +36,14 @@ GXi_NopClearFifo128_
 # nothing used, in place of the game's: timer 1 reserved, the queue emptied. OS_CreateAlarm only clears two fields
 OS_InitAlarm
 OS_CreateAlarm
+
+# PoR: names that DoS's decomp didn't have, kept as the game's own code for the first boot, so that the patched set is
+# DoS's (docs/native-port-plan.md, M1): the tick, which the game's own alarms run on, and the C library
+OS_InitTick
+OS_GetTickLo
+OS_IsAlarmAvailable
+memcmp
+strcat
+strncmp
+strncpy
+strnicmp

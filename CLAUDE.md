@@ -53,10 +53,11 @@ Seeded on 2026-12-23 from DoS commit `e18b981`. Fixes can move between the two r
 - Commits use the repo-local identity lucasborin9 with the GitHub noreply email.
 
 ## Sources (in WSL; PoR's in `~/por-mister/src`, DoS's in `~/dos-mister/src`)
-- PoR's NitroSDK-PC checkout is `~/por-mister/src/nitrosdk-pc`: `2b9e51f` plus `patches/nitrosdk-pc-dos.patch`, applied
-  on 2026-12-23. PoR's own changes go there.
+- PoR's NitroSDK-PC checkout is `~/por-mister/src/nitrosdk-pc`: `2b9e51f` plus DoS's patch, applied on
+  2026-12-23. PoR's own changes go there. `patches/nitrosdk-pc-por.patch` is its whole `git diff` (DoS's patch plus PoR's
+  changes): regenerate it after each change with `git diff > patches/nitrosdk-pc-por.patch` there.
 - **NitroSDK-PC:** `gitlab.melodicalbuild.com/pokemon/nitrosdk-pc`, MIT. DoS used commit `2b9e51f` plus
-  `patches/nitrosdk-pc-dos.patch`. That patch holds the host work (Pinedra hooks, sound, input, timers, VRAM mirrors)
+  `nitrosdk-pc-dos.patch` (now `patches/nitrosdk-pc-por.patch` with PoR's changes). That patch holds the host work (Pinedra hooks, sound, input, timers, VRAM mirrors)
   plus DoS-specific parts, such as rules for SDK versions older than 3 and the wireless stubs. Split those out as
   needed.
 - **ntrtwl NitroSDK** (github.com/ntrtwl/NitroSDK, `1302d79`) and **NitroSystem** (`d636fb5`): public decompilations
@@ -74,11 +75,12 @@ Seeded on 2026-12-23 from DoS commit `e18b981`. Fixes can move between the two r
   borders and display styles on the right stick, sound and input.
 - `port/nsp_mister`: host-side hooks, frame logging and the wireless stub. DoS's ice-block and test-room code were
   left behind.
-- `port/dos_module`, `tools/dos_module`: the game module, made of BIOS stand-ins, boot code and the glue generated
+- `port/por_module`, `tools/por_module` (renamed from `dos_module`): the game module, made of BIOS stand-ins, boot code and the glue generated
   from `decomp/config` names. The game's code is read from the ROM at start, not built in.
-- `tools/decomp`: library naming (`libnames.py`, `libalign.py`, `apply_libnames.py`).
+- `tools/decomp`: library naming (`libnames.py`, `libalign.py`, `apply_libnames.py`; for PoR `dosmatch.py` and
+  `name_por.sh`, which redo the names from the dsd-only config of commit 6826839).
 - `tools/wsl`, `tools/nsp_mister`, `tools/gpuframe`, `scripts/docker`: the build, packaging, emulated-driver run
-  (`emur.sh`), smoke test, frame comparison and replay tools.
+  (`emur.sh`; `swrun.sh`, the software renderer with screenshots), smoke test, frame comparison and replay tools.
 - `mister/native`: setup script, start scripts and launcher entry. They still name DoS's ROM and SHA-1, and only the
   DS Lite border is kept (DoS's other borders used DoS art).
 

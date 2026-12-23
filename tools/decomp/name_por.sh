@@ -7,7 +7,7 @@
 #   4. apply_libnames.py: libalign's checked names into decomp/config (only func_ names are replaced)
 # Work files (disassembly: ROM-derived) go to $W, outside the repository. Run in WSL after setup_decomp.sh:
 #   bash tools/decomp/name_por.sh [DoS repo dir]
-# on decomp/config as setup_decomp.sh left it (git checkout decomp/config first to redo it)
+# on decomp/config as setup_decomp.sh left it (to redo it: git checkout 6826839 -- decomp/config, the dsd-only config)
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PORT="$(cd "$HERE/../.." && pwd)"

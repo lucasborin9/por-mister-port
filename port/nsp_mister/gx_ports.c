@@ -2,7 +2,7 @@
 //
 // On the DS every store to 0x04000400-0x040005ff is a geometry command, so the host has to see each one, in order.
 // NitroSDK-PC's layer reaches them through HW_REG; the game's ARM code stores to them directly. The module moves the
-// ports' addresses in the code's literal pools up by DOS_GX_ALIAS (port/dos_module/dos_boot.c), to memory that is
+// ports' addresses in the code's literal pools up by DOS_GX_ALIAS (port/por_module/por_boot.c), to memory that is
 // never accessible. The first time an instruction reaches the alias it faults, and is replaced by a branch to a stub
 // of its own, which carries the access out through the host's registers. It faults once; from then on it is a call.
 //
