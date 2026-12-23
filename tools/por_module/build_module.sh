@@ -30,7 +30,7 @@ const unsigned int pc_overlay_section_count = 0;
 EOF
 
 COMMON="$TARGET $ABI -fPIC -O2 -g -std=gnu11 -nostdinc -fno-strict-aliasing -fwrapv -fno-common -fno-stack-protector \
-  -fno-builtin -fno-delete-null-pointer-checks -w"
+  -fno-builtin -fno-delete-null-pointer-checks -w ${MODULE_CFLAGS:-}"
 SDKDEF="-DSDK_ARM9 -DSDK_CODE_ARM -DSDK_TS -DSDK_FINALROM -DSDK_CW"
 # nitro/fx/fx_const.h is generated in the SDK's own build, from its table
 mkdir -p "$WORK/gen/nitro/fx"

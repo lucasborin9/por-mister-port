@@ -9,7 +9,7 @@ Written 2026-12-23, after the first session (mapping, naming, first boot). The d
 | ROM map | 11,883 functions: main 3,851, ITCM 263, 119 overlays. Libraries from 0x0208A238 (1,330 functions) |
 | SDK | NitroSDK 3.1 Release Plus 4 (DoS: 2.0). Also DWC 1.2, NitroWiFi 1.1, Ubiquitous CPS/SSL, Actimagine VX |
 | Names | 747 library names in `decomp/config` (332 of them functions that game code calls), plus the 18 BIOS names dsd had. 109 of DoS's 118 patched functions found, and 4 more through their SDK 3 counterparts |
-| First boot (PC, qemu) | four faults fixed. Save created, then Nintendo, Konami and Actimagine logos and the ESRB notice, then "Save data is corrupted" about that save (open). 60 fps under the emulated driver |
+| First boot (PC, qemu) | four faults fixed. The "corrupted" message is the game's normal first boot. With ARM preemption (M1) it reaches the title, file select and name entry at 60 fps under the emulated driver |
 | Touch | not needed for the main game. The bonus Sisters mode needs it |
 
 **Go.** Every DoS-specific blocker so far had a direct PoR counterpart, fixed in the same places as in DoS: names, the

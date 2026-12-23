@@ -126,3 +126,24 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
 - The writes reach the host's file: 64 KiB, data in every 256-byte block.
 - Not checked yet: the chip size the layer derives from the game's CARD_IdentifyBackup type (SDK 3.1's encoding
   against 4.2's), and the game's integrity check (GetCRC16 goes to the layer's SVC_GetCRC16).
+
+## M1 (2026-12-23): to the title, file select and name entry
+- **"Save data is corrupted" is the game's normal first boot.** The backup type is 0x1001 (512 Kbit EEPROM, 64 KiB),
+  and the layer gives that size. With no save the game reads the system block at 0xE000, finds it blank, says the data
+  is corrupt, formats the whole chip in 0x80-byte writes and writes a new header (0x2DC bytes at 0) and system block.
+  Booted again from that save it only reads, and says nothing. The card.c log behind `POR_BACKUP_LOG`
+  (`MODULE_CFLAGS=-DPOR_BACKUP_LOG tools/wsl/build_module.sh`) shows each request.
+- **The stall after the logos:** the game's streaming thread (0x020614F0, a 32-entry job list of 0x5C bytes) budgets
+  its card reads by VCOUNT: it reads while the line is before 182 and spins through vblank until the next frame. Game
+  code that spins without calling the layer never let the host move the display on, so VCOUNT stayed at 192 and the
+  thread spun forever. NitroSDK-PC stops such code on x86 only (`host/preempt.c`). It now does on ARM too: the game's
+  code is whatever runs from DS memory (0x01FF8000–0x03000000, so ITCM, main RAM with its mirrors, and DTCM), the
+  module's never. The trampoline keeps r0–r12, lr and the flags (the game never uses VFP), and returns to ARM or Thumb
+  code. DoS never hit this, as it had no such wait.
+- 0x0208A444 is a list's GetNext (`(list, obj)`, returns the next object), not NNS_FndInitList, as libalign had it.
+  Not patched, so harmless. To fix with the other unchecked names.
+- **Tests:** `swrun.sh` with `NITROSDK_PC_DRAW_SHOTS_ONLY=1` draws only the frames around each screenshot, so a run goes
+  at the game's speed between them: 3,600 frames in about 13 minutes. The emulated-driver run holds 60 fps with
+  about 10 ms of CPU a frame on the title (under qemu, on the PC).
+- Run t2 (from the formatted save, START at 1800 and then A): the logos, the castle intro, the title (RANKING / GAME
+  START / SHOP MODE), the attract intro, file select (SELECT DATA, NEW GAME on file 1) and the name entry keyboard.

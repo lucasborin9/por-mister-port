@@ -389,10 +389,16 @@ index bff9b57..cd67e5b 100644
              DrawLine(&drawn, y, row, out);
          } else {
 diff --git a/host/gpu3d.c b/host/gpu3d.c
-index a4eb51e..0495455 100644
+index a4eb51e..24b0b0c 100644
 --- a/host/gpu3d.c
 +++ b/host/gpu3d.c
-@@ -7,6 +7,9 @@
+@@ -1,4 +1,5 @@
+ #include "gpu3d.h"
++#include "lcd.h"
+ 
+ #include "compose.h"
+ #include "gpu3d_internal.h"
+@@ -7,6 +8,9 @@
  
  #include <SDL3/SDL.h>
  #include <math.h>
@@ -402,7 +408,7 @@ index a4eb51e..0495455 100644
  
  #define FIFO_FIRST 0x04000400
  #define PORTS_FIRST 0x04000440
-@@ -76,7 +79,10 @@ static bool sBoxTestInside;
+@@ -76,7 +80,10 @@ static bool sBoxTestInside;
  static int sVertexRamCount;
  
  // The polygons gathered since the last swap, and the ones the rendering engine has
@@ -414,7 +420,7 @@ index a4eb51e..0495455 100644
  static Gpu3dPolygonList *sGathering = &sLists[0];
  Gpu3dPolygonList *pc_gpu3d_rendered = &sLists[1];
  static bool sSwapPending;
-@@ -95,6 +101,31 @@ static void Identity(Matrix *m) {
+@@ -95,6 +102,31 @@ static void Identity(Matrix *m) {
  static Matrix Multiply(const Matrix *a, const Matrix *b) {
      Matrix out;
      for (int i = 0; i < 4; i++) {
@@ -446,7 +452,7 @@ index a4eb51e..0495455 100644
          for (int j = 0; j < 4; j++) {
              int64_t sum = 0;
              for (int k = 0; k < 4; k++) {
-@@ -163,17 +194,31 @@ static void ResetEngine(void) {
+@@ -163,17 +195,31 @@ static void ResetEngine(void) {
      sViewY2 = 191;
      sBoxTestInside = false;
      sVertexRamCount = 0;
@@ -480,7 +486,7 @@ index a4eb51e..0495455 100644
      if (sRenderer == NULL) {
          pc_video_gpu_failed();
          sRenderer = pc_gpu3d_software_init();
-@@ -342,6 +387,18 @@ static void Normal(uint32_t value) {
+@@ -342,6 +388,18 @@ static void Normal(uint32_t value) {
      Light(value);
  }
  
@@ -499,7 +505,7 @@ index a4eb51e..0495455 100644
  // Clipping against one plane: inside where the coordinate's sign times it is at most w
  // With wide, the left and right planes are GPU3D_WIDE_WIDTH / 256 times as far out, so that a wide frame shows more of
  // the same view at its sides
-@@ -351,7 +408,7 @@ static int ClipPlane(ClipVertex *in, int count, ClipVertex *out, int axis, int s
+@@ -351,7 +409,7 @@ static int ClipPlane(ClipVertex *in, int count, ClipVertex *out, int axis, int s
      int written = 0;
      for (int i = 0; i < count; i++) {
          ClipVertex *a = &in[i];
@@ -508,7 +514,7 @@ index a4eb51e..0495455 100644
          int64_t ca = axis == 0 ? a->x : axis == 1 ? a->y : a->z;
          int64_t cb = axis == 0 ? b->x : axis == 1 ? b->y : b->z;
          int64_t da = a->w * wScale - sign * ca * cScale;
-@@ -396,19 +453,25 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+@@ -396,19 +454,25 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
      int viewX2 = state->viewport[2], viewY2 = state->viewport[3];
  
      // A polygon that crosses the far plane is dropped unless its attributes keep it
@@ -538,7 +544,7 @@ index a4eb51e..0495455 100644
          n = ClipPlane(buffers[current], n, buffers[current ^ 1], planes[p][0], planes[p][1], wide);
          current ^= 1;
      }
-@@ -422,13 +485,13 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+@@ -422,13 +486,13 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
      float width = (float)(viewX2 - viewX1 + 1);
      float height = (float)(viewY2 - viewY1 + 1);
      for (int i = 0; i < n; i++) {
@@ -557,7 +563,7 @@ index a4eb51e..0495455 100644
          v->w = w / ONE;
          v->r = c->r;
          v->g = c->g;
-@@ -440,7 +503,7 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+@@ -440,7 +504,7 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
      float area = 0;
      for (int i = 0; i < n; i++) {
          Gpu3dVertex *a = &polygon->vertices[i];
@@ -566,7 +572,7 @@ index a4eb51e..0495455 100644
          area += a->x * b->y - b->x * a->y;
      }
      bool front = area < 0;
-@@ -480,10 +543,25 @@ static void Vertex(void) {
+@@ -480,10 +544,25 @@ static void Vertex(void) {
          sOutS = (int32_t)((x * m[0][0] + y * m[1][0] + z * m[2][0]) >> 24) + sTexS;
          sOutT = (int32_t)((x * m[0][1] + y * m[1][1] + z * m[2][1]) >> 24) + sTexT;
      }
@@ -592,7 +598,7 @@ index a4eb51e..0495455 100644
      v.r = sR;
      v.g = sG;
      v.b = sB;
-@@ -870,6 +948,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
+@@ -870,6 +949,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
      Parameter(word);
  }
  
@@ -610,7 +616,7 @@ index a4eb51e..0495455 100644
  void pc_gpu3d_flush(void) {
      if (!sSlotPending) {
          return;
-@@ -947,6 +1036,10 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
+@@ -947,6 +1037,10 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
          sSlotPending = false;
          return sSlotAddr;
      }
@@ -621,7 +627,7 @@ index a4eb51e..0495455 100644
      return (uintptr_t)storage;
  }
  
-@@ -979,7 +1072,8 @@ void pc_gpu3d_vblank(void) {
+@@ -979,11 +1073,15 @@ void pc_gpu3d_vblank(void) {
      sGathering->manualSort = (sSwapParam & 1) != 0;
      sGathering->wBuffer = (sSwapParam & 2) != 0;
      Gpu3dPolygonList *done = sGathering;
@@ -631,6 +637,14 @@ index a4eb51e..0495455 100644
      pc_gpu3d_rendered = done;
      sGathering->count = 0;
      sGathering->wide = pc_layout_wide();
+     sGathering->wideCaptures = 0;
+     sVertexRamCount = 0;
+-    sRenderer->render(pc_gpu3d_interp_swap(pc_gpu3d_rendered, sSwapParam, sVblanks));
++    const Gpu3dPolygonList *swapped = pc_gpu3d_interp_swap(pc_gpu3d_rendered, sSwapParam, sVblanks);
++    if (pc_lcd_draw_frame()) {
++        sRenderer->render(swapped);
++    }
+ }
 diff --git a/host/gpu3d_internal.h b/host/gpu3d_internal.h
 index 9c86e5c..c0f6804 100644
 --- a/host/gpu3d_internal.h
@@ -1096,7 +1110,7 @@ index 127c985..02d2ceb 100644
  
  uint16_t pc_input_keyinput(void) {
 diff --git a/host/lcd.c b/host/lcd.c
-index 320187e..71cd39a 100644
+index 320187e..d7ebec0 100644
 --- a/host/lcd.c
 +++ b/host/lcd.c
 @@ -49,6 +49,7 @@
@@ -1218,7 +1232,7 @@ index 320187e..71cd39a 100644
  }
  
  uint64_t pc_lcd_cycle(void) {
-@@ -187,9 +234,39 @@ uint64_t pc_lcd_cycle(void) {
+@@ -187,9 +234,55 @@ uint64_t pc_lcd_cycle(void) {
  }
  
  static uint64_t LineStartNs(uint64_t line) {
@@ -1244,8 +1258,6 @@ index 320187e..71cd39a 100644
 +        return last.ns;
 +    }
      uint64_t cycles = line * CYCLES_PER_LINE;
--
--    return cycles / BUS_HZ * NS_PER_SECOND + (cycles % BUS_HZ * NS_PER_SECOND + BUS_HZ - 1) / BUS_HZ;
 +    uint64_t within = cycles % BUS_HZ * NS_PER_SECOND + BUS_HZ - 1;
 +    uint64_t ns = cycles / BUS_HZ * NS_PER_SECOND + within / BUS_HZ;
 +    if (line % LINES_PER_FRAME == VISIBLE_LINES) {
@@ -1257,10 +1269,27 @@ index 320187e..71cd39a 100644
 +        last.left = (uint32_t)(within % BUS_HZ);
 +    }
 +    return ns;
++}
+ 
+-    return cycles / BUS_HZ * NS_PER_SECOND + (cycles % BUS_HZ * NS_PER_SECOND + BUS_HZ - 1) / BUS_HZ;
++// por-mister, for tests: with NITROSDK_PC_DRAW_SHOTS_ONLY set as well, the software renderer draws only the frames
++// around those saved, so that a headless run under qemu goes at the game's own speed between them
++bool pc_lcd_draw_frame(void) {
++    static int only = -1, interval = 60;
++    if (only < 0) {
++        only = SDL_getenv("NITROSDK_PC_DRAW_SHOTS_ONLY") != NULL && SDL_getenv("NITROSDK_PC_SCREENSHOTS") != NULL;
++        const char *every = SDL_getenv("NITROSDK_PC_SCREENSHOT_EVERY");
++        interval = every != NULL && SDL_atoi(every) > 0 ? SDL_atoi(every) : 60;
++    }
++    if (!only) {
++        return true;
++    }
++    uint64_t at = sFramesDone % (uint64_t)interval;
++    return at == 0 || at + 3 >= (uint64_t)interval;
  }
  
  // For debugging: with NITROSDK_PC_SCREENSHOTS naming a directory, the screens are saved there once a second, or every
-@@ -280,6 +357,13 @@ static void UpdatePacing(void) {
+@@ -280,6 +373,13 @@ static void UpdatePacing(void) {
          }
      }
      sRefreshes = refreshes;
@@ -1274,7 +1303,7 @@ index 320187e..71cd39a 100644
      SetRate(sSpeed, scale);
  }
  
-@@ -324,6 +408,13 @@ void pc_lcd_init(void) {
+@@ -324,6 +424,13 @@ void pc_lcd_init(void) {
      OpenPaceLog();
  }
  
@@ -1288,7 +1317,7 @@ index 320187e..71cd39a 100644
  // The start of vblank: the frame is shown, and the host's work for it done. Returns the interrupts it requests
  static uint32_t StartVblank(void) {
      *VBLANK_COUNT += 1;
-@@ -369,6 +460,9 @@ static uint32_t StartLine(uint64_t absolute) {
+@@ -369,6 +476,9 @@ static uint32_t StartLine(uint64_t absolute) {
          // The 3D frame the last vblank began is shown from this frame on
          pc_gpu3d_finish();
          pc_gpu2d_frame_start();
@@ -1298,14 +1327,17 @@ index 320187e..71cd39a 100644
      }
      if (line >= DISPLAY_DMA_FIRST_LINE && line <= DISPLAY_DMA_LAST_LINE) {
          pc_dma_start(PC_DMA_DISPLAY_START);
-@@ -378,10 +472,16 @@ static uint32_t StartLine(uint64_t absolute) {
+@@ -378,10 +488,18 @@ static uint32_t StartLine(uint64_t absolute) {
      if (line < VISIBLE_LINES) {
          pc_gpu2d_display_fifo_line_start();
          pc_dma_display_fifo_line();
+-        pc_gpu2d_render_line((int)line);
 +#if defined(DOS_MISTER)
 +        dos_frame_line((int)line);
 +#endif
-         pc_gpu2d_render_line((int)line);
++        if (pc_lcd_draw_frame()) {
++            pc_gpu2d_render_line((int)line);
++        }
      }
      if (line == VISIBLE_LINES - 1) {
          pc_gpu2d_frame_end();
@@ -1315,7 +1347,7 @@ index 320187e..71cd39a 100644
      }
      if (line == VISIBLE_LINES) {
          pc_dma_stop(PC_DMA_MAIN_MEMORY_DISPLAY);
-@@ -432,13 +532,13 @@ void pc_lcd_update(void) {
+@@ -432,13 +550,13 @@ void pc_lcd_update(void) {
      pc_dma_run_pending();
      *REG_IF |= pc_timer_update(pc_lcd_cycle());
      StartLines();
@@ -1333,7 +1365,7 @@ index 320187e..71cd39a 100644
          line = (uint32_t)SDL_min((uint64_t)LINES_PER_FRAME - 1, VISIBLE_LINES + sinceWork);
      }
      *REG_VCOUNT = (uint16_t)line;
-@@ -467,7 +567,28 @@ static uint64_t NextEventNs(uint64_t deadline, uint64_t now) {
+@@ -467,7 +585,28 @@ static uint64_t NextEventNs(uint64_t deadline, uint64_t now) {
  
  // Sleeps until real time has caught up with the fixed clock, once it is ahead by more than PACE_LEAD_NS
  static void Pace(void) {
@@ -1362,6 +1394,18 @@ index 320187e..71cd39a 100644
      if (sFixedNs > real + PACE_LEAD_NS) {
          Delay(sFixedNs - real);
      }
+diff --git a/host/lcd.h b/host/lcd.h
+index b5c1687..bc5de1f 100644
+--- a/host/lcd.h
++++ b/host/lcd.h
+@@ -64,4 +64,7 @@ double pc_lcd_display_scale(void);
+ // The display's refreshes in each DS frame: 2 at 120 Hz and 4 at 240 Hz while the clock follows the display, else 1
+ int pc_lcd_refreshes_per_frame(void);
+ 
++// por-mister, for tests: whether the software renderer draws this frame (NITROSDK_PC_DRAW_SHOTS_ONLY)
++bool pc_lcd_draw_frame(void);
++
+ #endif
 diff --git a/host/memmap.c b/host/memmap.c
 index 406f6a4..8162b51 100644
 --- a/host/memmap.c
@@ -1391,6 +1435,117 @@ index 406f6a4..8162b51 100644
      if (got == MAP_FAILED) {
          SDL_LogError(SDL_LOG_CATEGORY_SYSTEM, "Mapping %s at %p failed: %s", name, want, strerror(errno));
          return false;
+diff --git a/host/preempt.c b/host/preempt.c
+index 7c7d4d9..0505c48 100644
+--- a/host/preempt.c
++++ b/host/preempt.c
+@@ -8,7 +8,7 @@
+ 
+ #include <SDL3/SDL.h>
+ 
+-#if defined(__linux__) && (defined(__i386__) || defined(__x86_64__))
++#if defined(__linux__) && (defined(__i386__) || defined(__x86_64__) || defined(__arm__))
+ 
+ #include <dlfcn.h>
+ #include <link.h>
+@@ -45,7 +45,10 @@ static void (*sInterrupt)(void);
+ // its runs may then differ
+ #define SPIN_SNAPSHOTS 32
+ #define SPIN_GIVE_UP 500
+-#if defined(__i386__)
++#if defined(__arm__)
++// por-mister: on ARM the registers are sigcontext's arm_r0 to arm_cpsr, in that order (r0-r12, sp, lr, pc, cpsr)
++static const int kSpinRegs[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
++#elif defined(__i386__)
+ static const int kSpinRegs[] = {REG_EDI, REG_ESI, REG_EBP, REG_ESP, REG_EBX, REG_EDX, REG_ECX, REG_EAX, REG_EIP, REG_EFL};
+ #else
+ static const int kSpinRegs[] = {REG_R8,  REG_R9,  REG_R10, REG_R11, REG_R12, REG_R13, REG_R14, REG_R15, REG_RDI,
+@@ -80,7 +83,32 @@ static volatile uintptr_t sGaveUpAt;
+ // leaves the 128 bytes below the stopped code's stack pointer alone, as the ABI lets code keep data there, and the
+ // return steps back over them
+ void pc_preempt_trampoline(void);
+-#if defined(__i386__)
++#if defined(__arm__)
++// por-mister: the game's own ARM code (DS memory) is what is stopped. It never touches VFP, which the DS doesn't have,
++// and the C code called keeps d8-d15, so only the general registers and the flags are kept. The handler leaves the
++// return address (its bit 0 set for Thumb code) in an 8-byte slot below the stopped code's stack pointer; the
++// trampoline aligns the stack for the call, and the final load returns there, switching back to Thumb if need be
++#define REG_IP 15
++#define REG_SP 13
++#define REG_CPSR 16
++#define RED_ZONE 0
++__asm__(".text\n"
++        ".arm\n"
++        ".align 2\n"
++        ".globl pc_preempt_trampoline\n"
++        ".type pc_preempt_trampoline, %function\n"
++        "pc_preempt_trampoline:\n"
++        "    push {r0-r12, lr}\n"
++        "    mrs r4, apsr\n"
++        "    mov r5, sp\n"
++        "    bic sp, sp, #7\n"
++        "    bl pc_preempt_run\n"
++        "    mov sp, r5\n"
++        "    msr APSR_nzcvqg, r4\n"
++        "    pop {r0-r12, lr}\n"
++        "    ldr pc, [sp], #8\n"
++        ".size pc_preempt_trampoline, .-pc_preempt_trampoline\n");
++#elif defined(__i386__)
+ #define REG_IP REG_EIP
+ #define REG_SP REG_ESP
+ #define RED_ZONE 0
+@@ -169,7 +197,13 @@ void pc_preempt_run(void) {
+ }
+ 
+ static bool InGameCode(uintptr_t ip) {
++#if defined(__arm__)
++    // por-mister: the game's own code runs in place from ITCM and main RAM with its mirrors, where DTCM is placed too.
++    // The module's own code (the SDK layer and the module's glue) is never stopped
++    return ip >= 0x01ff8000 && ip < 0x03000000;
++#else
+     return ip >= sCodeBegin && ip < sCodeEnd && !(ip >= sSdkBegin && ip < sSdkEnd);
++#endif
+ }
+ 
+ // A digest of size bytes from address, in four lanes so that it runs at the memory's speed
+@@ -281,18 +315,37 @@ static bool Spinning(const greg_t *regs) {
+ static void OnSignal(int signal, siginfo_t *info, void *context) {
+     (void)signal;
+     (void)info;
++#if defined(__arm__)
++    greg_t *regs = (greg_t *)&((ucontext_t *)context)->uc_mcontext.arm_r0;
++#else
+     greg_t *regs = ((ucontext_t *)context)->uc_mcontext.gregs;
++#endif
+     uintptr_t ip = (uintptr_t)regs[REG_IP];
+ 
+     // Between being given the 3D engine's slot and storing into it, a handler's own register access would take it
+     if (sPending || !InGameCode(ip) || pc_gpu3d_slot_pending() || (pc_lcd_fixed_time() && !Spinning(regs))) {
+         return;
+     }
++#if defined(__arm__)
++    // por-mister: Thumb code goes on in Thumb, and the trampoline starts in ARM. Code inside an IT block (none in the
++    // DS's ARMv5 code) is left to run, as the flags restored cannot bring its IT state back
++    uint32_t cpsr = (uint32_t)regs[REG_CPSR];
++    if (cpsr & 0x0600fc00u) {
++        return;
++    }
++    sPending = true;
++    uintptr_t *slot = (uintptr_t *)((uintptr_t)regs[REG_SP] - 8);
++    slot[0] = ip | ((cpsr & 0x20u) ? 1u : 0u);
++    regs[REG_SP] = (greg_t)(uintptr_t)slot;
++    regs[REG_IP] = (greg_t)(uintptr_t)pc_preempt_trampoline;
++    regs[REG_CPSR] = (greg_t)(cpsr & ~0x20u);
++#else
+     sPending = true;
+     uintptr_t *sp = (uintptr_t *)((uintptr_t)regs[REG_SP] - RED_ZONE);
+     *--sp = ip;
+     regs[REG_SP] = (greg_t)(uintptr_t)sp;
+     regs[REG_IP] = (greg_t)(uintptr_t)pc_preempt_trampoline;
++#endif
+ }
+ 
+ static int Watch(void *unused) {
 diff --git a/host/rom.c b/host/rom.c
 index 4a0ae21..fa6f273 100644
 --- a/host/rom.c
@@ -2045,6 +2200,27 @@ index b6a3fd8..17e3c06 100644
      case SND_COMMAND_STOP_SEQ:
          pc_snd_seq_stop((int)arg[0]);
          break;
+diff --git a/sdk/nitro/card/card.c b/sdk/nitro/card/card.c
+index eb30e90..1d41e92 100644
+--- a/sdk/nitro/card/card.c
++++ b/sdk/nitro/card/card.c
+@@ -157,6 +157,16 @@ static BOOL RequestStreamCommand(uintptr_t src, uintptr_t dest, u32 size, MIDmaC
+         sResult = CARD_RESULT_UNSUPPORTED;
+         break;
+     }
++#ifdef POR_BACKUP_LOG
++    // por-mister: each backup request in the log (built with -DPOR_BACKUP_LOG)
++    {
++        extern int snprintf(char *, unsigned int, const char *, ...);
++        char line[112];
++        snprintf(line, sizeof line, "backup: request %d src 0x%x dest 0x%x size 0x%x mode %d -> %d", (int)request,
++                 (unsigned)src, (unsigned)dest, (unsigned)size, (int)mode, (int)sResult);
++        pc_host->log(line);
++    }
++#endif
+     if (async) {
+         QueueCompletion(&sBackupCompletion, callback, arg);
+         return TRUE;
 diff --git a/sdk/nitro/os/os_context.c b/sdk/nitro/os/os_context.c
 index 4254dec..68e2db4 100644
 --- a/sdk/nitro/os/os_context.c
