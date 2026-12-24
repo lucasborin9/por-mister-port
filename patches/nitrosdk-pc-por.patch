@@ -2040,7 +2040,7 @@ index 4a0ae21..fa6f273 100644
      SDL_free(sFnt);
      sFat = sFnt = NULL;
 diff --git a/host/sound.c b/host/sound.c
-index cbf81bb..48a3192 100644
+index cbf81bb..47402bb 100644
 --- a/host/sound.c
 +++ b/host/sound.c
 @@ -116,6 +116,13 @@ void pc_sound_set_focused(bool focused) {
@@ -2103,7 +2103,7 @@ index cbf81bb..48a3192 100644
      if (CNT_FORMAT(cnt) == FORMAT_ADPCM && channel->position == loopStart) {
          channel->loopValue = channel->adpcmValue;
          channel->loopIndex = channel->adpcmIndex;
-@@ -290,6 +308,41 @@ static bool Step(int ch, Channel *channel, uint32_t cnt) {
+@@ -290,6 +308,43 @@ static bool Step(int ch, Channel *channel, uint32_t cnt) {
      return true;
  }
  
@@ -2131,12 +2131,14 @@ index cbf81bb..48a3192 100644
 +        return SampleNow(channel, cnt, period);
 +    }
 +    int32_t step = channel->sample - channel->previous;
-+    uint64_t a = (uint64_t)(step < 0 ? -(int64_t)step : step) * channel->phase; // < 2^48
-+    uint64_t q = (uint64_t)((double)a * reciprocal);
-+    while (q > 0 && q * period > a) {
++    // The conversions from and to 32 bits are the processor's own; those of 64 are calls
++    const uint32_t magnitude = (uint32_t)(step < 0 ? -step : step), phase = (uint32_t)channel->phase;
++    const uint64_t a = (uint64_t)magnitude * phase; // < 2^48
++    uint32_t q = (uint32_t)((double)magnitude * (double)phase * reciprocal); // < 2^17
++    while (q > 0 && (uint64_t)q * period > a) {
 +        q--;
 +    }
-+    while ((q + 1) * period <= a) {
++    while ((uint64_t)(q + 1) * period <= a) {
 +        q++;
 +    }
 +    return channel->previous + (step < 0 ? -(int32_t)q : (int32_t)q);
@@ -2145,7 +2147,7 @@ index cbf81bb..48a3192 100644
  // Writes a sample of the unit's source to its buffer, going back to the start at the end or stopping if it captures
  // once
  static void CaptureSample(int unit, int32_t input) {
-@@ -333,20 +386,16 @@ static void MixFrame(int16_t *out, int16_t *stream) {
+@@ -333,20 +388,16 @@ static void MixFrame(int16_t *out, int16_t *stream) {
          }
          Channel *channel = &sChannels[ch];
          uint64_t period = (uint64_t)(0x10000 - Reg16(ChannelReg(ch, 8))) * OUTPUT_RATE;
@@ -2170,7 +2172,7 @@ index cbf81bb..48a3192 100644
          int32_t value = (sample * (int32_t)CNT_VOLUME(cnt) >> 7) >> kShifts[CNT_SHIFT(cnt)];
          int32_t valueLeft = value * (128 - (int32_t)CNT_PAN(cnt)) >> 7;
          int32_t valueRight = value * (int32_t)CNT_PAN(cnt) >> 7;
-@@ -390,6 +439,67 @@ static void MixFrame(int16_t *out, int16_t *stream) {
+@@ -390,6 +441,67 @@ static void MixFrame(int16_t *out, int16_t *stream) {
      stream[1] = (int16_t)SDL_clamp((right * master >> 7) / PC_STREAM_AUDIO_HEADROOM, -0x8000, 0x7fff);
  }
  
@@ -2238,7 +2240,7 @@ index cbf81bb..48a3192 100644
  // Plays the output slightly faster or slower to keep the device's queue near its target as the DS's clock and the
  // device's drift apart, around the speed the clock runs at to follow the display (pc_lcd_display_scale). The change
  // stays too small to hear as pitch, so output the game falls behind on is a gap
-@@ -401,13 +511,16 @@ static void AdjustRate(int queued) {
+@@ -401,13 +513,16 @@ static void AdjustRate(int queued) {
  }
  
  void pc_sound_advance(uint64_t ns) {
@@ -2256,7 +2258,7 @@ index cbf81bb..48a3192 100644
              MixFrame(&chunk[i * 2], &streamed[i * 2]);
          }
          pc_stream_audio(streamed, count, sMixedFrames);
-@@ -419,6 +532,11 @@ void pc_sound_advance(uint64_t ns) {
+@@ -419,6 +534,11 @@ void pc_sound_advance(uint64_t ns) {
                  SDL_FlushIO(sDump);
              }
          }
