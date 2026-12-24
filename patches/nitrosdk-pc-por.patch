@@ -500,7 +500,7 @@ index bff9b57..cd67e5b 100644
              DrawLine(&drawn, y, row, out);
          } else {
 diff --git a/host/gpu3d.c b/host/gpu3d.c
-index a4eb51e..7b44801 100644
+index a4eb51e..571f592 100644
 --- a/host/gpu3d.c
 +++ b/host/gpu3d.c
 @@ -1,4 +1,5 @@
@@ -817,7 +817,7 @@ index a4eb51e..7b44801 100644
      switch (command) {
      case 0x10:
          sMatrixMode = p & 3;
-@@ -807,11 +932,202 @@ static void Execute(uint8_t command) {
+@@ -807,11 +932,205 @@ static void Execute(uint8_t command) {
      }
  }
  
@@ -829,7 +829,7 @@ index a4eb51e..7b44801 100644
 +// the engine waits for the ring to be done (Drain): the status registers, the vblank's swap, a cut. GXSTAT, which the
 +// game polls between its display lists, waits only when a command still in the ring changes what it shows: the matrix
 +// stacks' levels and overflow (0x11-0x14) and the box test (0x70). The commands are carried out as before and in the
-+// same order, so what is drawn is the same. NITROSDK_PC_GPU3D_THREAD=0 carries them out at once, as before
++// same order, so what is drawn is the same. Only with NITROSDK_PC_GPU3D_THREAD=1 (see StartGeometryThread)
 +#define RING_WORDS (1u << 16)
 +#define RING_MASK (RING_WORDS - 1u)
 +
@@ -996,8 +996,11 @@ index a4eb51e..7b44801 100644
 +}
 +
 +static void StartGeometryThread(void) {
++    // Off unless NITROSDK_PC_GPU3D_THREAD=1: on the MiSTer the second core, which draws, was too busy for it. The
++    // stairway ran at 51 fps with it and 56 without, and with it hung now and then, the game's thread running and
++    // the ring empty (docs/decomp-notes.md)
 +    const char *want = SDL_getenv("NITROSDK_PC_GPU3D_THREAD");
-+    if ((want != NULL && SDL_strcmp(want, "0") == 0) || SDL_GetNumLogicalCPUCores() < 2) {
++    if (want == NULL || SDL_strcmp(want, "1") != 0 || SDL_GetNumLogicalCPUCores() < 2) {
 +        return;
 +    }
 +    sWake = SDL_CreateSemaphore(0);
@@ -1022,7 +1025,7 @@ index a4eb51e..7b44801 100644
          sParamCount = 0;
          sCommand = 0;
      }
-@@ -825,7 +1141,7 @@ static void NextPacked(void) {
+@@ -825,7 +1144,7 @@ static void NextPacked(void) {
          if (count == 0) {
              if (command != 0) {
                  sParamCount = 0;
@@ -1031,7 +1034,7 @@ index a4eb51e..7b44801 100644
              }
              continue;
          }
-@@ -859,7 +1175,7 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
+@@ -859,7 +1178,7 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
      if (sParamCounts[command] <= 0) {
          if (sParamCounts[command] == 0) {
              sParamCount = 0;
@@ -1040,7 +1043,7 @@ index a4eb51e..7b44801 100644
          }
          return;
      }
-@@ -870,6 +1186,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
+@@ -870,6 +1189,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
      Parameter(word);
  }
  
@@ -1058,7 +1061,7 @@ index a4eb51e..7b44801 100644
  void pc_gpu3d_flush(void) {
      if (!sSlotPending) {
          return;
-@@ -882,14 +1209,16 @@ void pc_gpu3d_flush(void) {
+@@ -882,14 +1212,16 @@ void pc_gpu3d_flush(void) {
      }
  }
  
@@ -1080,7 +1083,7 @@ index a4eb51e..7b44801 100644
      *REG_RAM_COUNT = (uint32_t)sGathering->count | (uint32_t)sVertexRamCount << 16;
      for (int i = 0; i < 16; i++) {
          REG_CLIPMTX_RESULT[i] = clip->m[i / 4][i % 4];
-@@ -933,7 +1262,13 @@ void *pc_gpu3d_register_access(uintptr_t addr) {
+@@ -933,7 +1265,13 @@ void *pc_gpu3d_register_access(uintptr_t addr) {
          return &sSlot;
      }
      if (addr >= STATUS_FIRST && addr < STATUS_END) {
@@ -1095,7 +1098,7 @@ index a4eb51e..7b44801 100644
      }
      return NULL;
  }
-@@ -947,15 +1282,21 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
+@@ -947,15 +1285,21 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
          sSlotPending = false;
          return sSlotAddr;
      }
@@ -1117,7 +1120,7 @@ index a4eb51e..7b44801 100644
      if (bank < 0 || bank > 3 || !pc_compose_capture_wide(bank)) {
          return false;
      }
-@@ -965,6 +1306,7 @@ bool pc_gpu3d_draw_wide_capture(int bank) {
+@@ -965,6 +1309,7 @@ bool pc_gpu3d_draw_wide_capture(int bank) {
  
  void pc_gpu3d_vblank(void) {
      pc_gpu3d_flush();
@@ -1125,7 +1128,7 @@ index a4eb51e..7b44801 100644
      sVblanks++;
      if (!sSwapPending) {
          const Gpu3dPolygonList *again = pc_gpu3d_interp_idle();
-@@ -979,11 +1321,15 @@ void pc_gpu3d_vblank(void) {
+@@ -979,11 +1324,15 @@ void pc_gpu3d_vblank(void) {
      sGathering->manualSort = (sSwapParam & 1) != 0;
      sGathering->wBuffer = (sSwapParam & 2) != 0;
      Gpu3dPolygonList *done = sGathering;
@@ -2401,7 +2404,7 @@ index 4a0ae21..fa6f273 100644
      SDL_free(sFnt);
      sFat = sFnt = NULL;
 diff --git a/host/sound.c b/host/sound.c
-index cbf81bb..cc0951d 100644
+index cbf81bb..ef196bb 100644
 --- a/host/sound.c
 +++ b/host/sound.c
 @@ -116,6 +116,13 @@ void pc_sound_set_focused(bool focused) {
@@ -2533,10 +2536,113 @@ index cbf81bb..cc0951d 100644
          int32_t value = (sample * (int32_t)CNT_VOLUME(cnt) >> 7) >> kShifts[CNT_SHIFT(cnt)];
          int32_t valueLeft = value * (128 - (int32_t)CNT_PAN(cnt)) >> 7;
          int32_t valueRight = value * (int32_t)CNT_PAN(cnt) >> 7;
-@@ -390,6 +441,67 @@ static void MixFrame(int16_t *out, int16_t *stream) {
+@@ -390,6 +441,176 @@ static void MixFrame(int16_t *out, int16_t *stream) {
      stream[1] = (int16_t)SDL_clamp((right * master >> 7) / PC_STREAM_AUDIO_HEADROOM, -0x8000, 0x7fff);
  }
  
++
++// por-mister: a channel's block with its data in one place (sBlockData) and in one format: Step, Fetch and SampleBlock
++// written out in one loop over locals, one for each format, with no call for each sample. They do what those do, in
++// the same order, so the output is the same. On the MiSTer the mixer runs on the game's thread, ~12 % of the
++// stairway's time with its calls
++static inline int32_t AdpcmNext(const uint8_t *base, uint32_t position, int32_t *value, int *index) {
++    const int nibble = (base[4 + position / 2] >> (position & 1 ? 4 : 0)) & 0xf;
++    const int step = sAdpcmSteps[*index];
++    int diff = step / 8;
++    if (nibble & 1) {
++        diff += step / 4;
++    }
++    if (nibble & 2) {
++        diff += step / 2;
++    }
++    if (nibble & 4) {
++        diff += step;
++    }
++    if (nibble & 8) {
++        *value = SDL_max(*value - diff, -0x7fff);
++    } else {
++        *value = SDL_min(*value + diff, 0x7fff);
++    }
++    *index = SDL_clamp(*index + sAdpcmIndexSteps[nibble & 7], 0, 88);
++    return *value;
++}
++
++#define MIX_FAST_LOOP(FORMAT, FETCH)                                                                                    \
++    for (int i = 0; i < count && playing; i++) {                                                                       \
++        phase += CHANNEL_CLOCK;                                                                                        \
++        while (phase >= period) {                                                                                      \
++            phase -= period;                                                                                           \
++            previous = sample;                                                                                         \
++            position++;                                                                                                \
++            if (FORMAT == FORMAT_ADPCM && position == loopStart) {                                                     \
++                channel->loopValue = adpcmValue;                                                                       \
++                channel->loopIndex = adpcmIndex;                                                                       \
++            }                                                                                                          \
++            if (position >= length) {                                                                                  \
++                if (CNT_REPEAT(cnt) == REPEAT_ONE_SHOT) {                                                              \
++                    Stop(ch);                                                                                          \
++                    sample = 0;                                                                                        \
++                    playing = false;                                                                                   \
++                    break;                                                                                             \
++                }                                                                                                      \
++                position = loopStart;                                                                                  \
++                adpcmValue = channel->loopValue;                                                                       \
++                adpcmIndex = channel->loopIndex;                                                                       \
++            }                                                                                                          \
++            sample = (FETCH);                                                                                          \
++        }                                                                                                              \
++        if (mixed) {                                                                                                   \
++            int32_t now;                                                                                               \
++            if (phase >= period) {                                                                                     \
++                const int32_t step = sample - previous;                                                                \
++                now = previous + (int32_t)((int64_t)step * (int64_t)phase / (int64_t)period);                          \
++            } else {                                                                                                   \
++                const int32_t step = sample - previous;                                                                \
++                const uint32_t magnitude = (uint32_t)(step < 0 ? -step : step), at = (uint32_t)phase;                  \
++                const uint64_t a = (uint64_t)magnitude * at;                                                           \
++                uint32_t q = (uint32_t)((double)magnitude * (double)at * reciprocal);                                  \
++                while (q > 0 && (uint64_t)q * period > a) {                                                            \
++                    q--;                                                                                               \
++                }                                                                                                      \
++                while ((uint64_t)(q + 1) * period <= a) {                                                              \
++                    q++;                                                                                               \
++                }                                                                                                      \
++                now = previous + (step < 0 ? -(int32_t)q : (int32_t)q);                                                \
++            }                                                                                                          \
++            const int32_t value = (now * volume >> 7) >> shift;                                                        \
++            left[i] += value * (128 - pan) >> 7;                                                                       \
++            right[i] += value * pan >> 7;                                                                              \
++        }                                                                                                              \
++    }
++
++static void MixChannelFast(int ch, Channel *channel, uint32_t cnt, uint32_t format, const uint8_t *base,
++                           uint32_t period, double reciprocal, uint32_t length, uint32_t loopStart, int32_t volume,
++                           int32_t pan, int shift, bool mixed, int count, int32_t *left, int32_t *right) {
++    uint64_t phase = channel->phase;
++    uint32_t position = channel->position;
++    int32_t sample = channel->sample, previous = channel->previous;
++    int32_t adpcmValue = channel->adpcmValue;
++    int adpcmIndex = channel->adpcmIndex;
++    bool playing = true;
++    switch (format) {
++    case FORMAT_PCM8:
++        MIX_FAST_LOOP(FORMAT_PCM8, (int32_t)(int8_t)base[position] * 256)
++        break;
++    case FORMAT_PCM16:
++        MIX_FAST_LOOP(FORMAT_PCM16, (int32_t)(int16_t)(base[position * 2] | base[position * 2 + 1] << 8))
++        break;
++    default:
++        MIX_FAST_LOOP(FORMAT_ADPCM, AdpcmNext(base, position, &adpcmValue, &adpcmIndex))
++        break;
++    }
++    channel->phase = phase;
++    channel->position = position;
++    channel->sample = sample;
++    channel->previous = previous;
++    channel->adpcmValue = adpcmValue;
++    channel->adpcmIndex = adpcmIndex;
++}
++
 +// dos-mister: the same for count frames at a time, a channel after the other with its registers looked up once: nothing
 +// the mixing itself does changes them, but for a channel that ends. False, with nothing done, where the frames depend
 +// on one another: while sound is captured, or channels 1 and 3 are selected for the output
@@ -2570,6 +2676,12 @@ index cbf81bb..cc0951d 100644
 +        if (format != FORMAT_PSG && length > 0) {
 +            sBlockData[ch] = Data(ch, 0, bytes);
 +        }
++        if (sBlockData[ch] != NULL) {
++            MixChannelFast(ch, channel, cnt, format, sBlockData[ch], period, reciprocal, length, loopStart, volume, pan,
++                           shift, mixed, count, left, right);
++            sBlockData[ch] = NULL;
++            continue;
++        }
 +        bool playing = true;
 +        for (int i = 0; i < count && playing; i++) {
 +            channel->phase += CHANNEL_CLOCK;
@@ -2601,7 +2713,7 @@ index cbf81bb..cc0951d 100644
  // Plays the output slightly faster or slower to keep the device's queue near its target as the DS's clock and the
  // device's drift apart, around the speed the clock runs at to follow the display (pc_lcd_display_scale). The change
  // stays too small to hear as pitch, so output the game falls behind on is a gap
-@@ -401,13 +513,26 @@ static void AdjustRate(int queued) {
+@@ -401,13 +622,26 @@ static void AdjustRate(int queued) {
  }
  
  void pc_sound_advance(uint64_t ns) {
@@ -2629,7 +2741,7 @@ index cbf81bb..cc0951d 100644
              MixFrame(&chunk[i * 2], &streamed[i * 2]);
          }
          pc_stream_audio(streamed, count, sMixedFrames);
-@@ -419,6 +544,11 @@ void pc_sound_advance(uint64_t ns) {
+@@ -419,6 +653,11 @@ void pc_sound_advance(uint64_t ns) {
                  SDL_FlushIO(sDump);
              }
          }

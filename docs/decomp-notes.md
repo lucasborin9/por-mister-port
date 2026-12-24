@@ -354,3 +354,15 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   shared, with the geometry thread or without).
 - **For the next hang:** 2 s into it the profile starts again (nsp_mister.c sends SIGUSR2 when pcprof is loaded), and
   the stop writes it (crash.c calls pcprof_flush) with the geometry ring's state.
+
+### Ninth runs: the stairway alone, with and without the geometry thread (2026-12-24)
+- With the thread (ebd383b) the stairway hung again: the game's thread running, the ring empty (written = handed =
+  done) and the worker asleep. Without it (`NITROSDK_PC_GPU3D_THREAD=0`) three passes ran with no hang at 55.8 fps
+  (lowest 5 s 53.5), against 51 with it: the second core, which draws, has no room for the 3D commands as well.
+- So the geometry thread is now off unless `NITROSDK_PC_GPU3D_THREAD=1`. The hang's cause stays unknown; it is not the
+  global-timer clock (it hung with `DOS_FAST_CLOCK=0` too) and none of the clock or sound guards fired.
+- The SIGUSR2 profile restart at 2 s into a stall is removed: it printed hundreds of times and upset the run.
+- The A9 profile without the thread: host 63 %, libc 14 % (memcpy 5.7 %), GL 9 %, pc_sound_advance 8.2 %, Execute 5 %,
+  pc_gpu3d_emit 4.8 %, Fetch 3.9 %, Vertex 3.4 %. Game CPU 16.6 ms median, 17.9 at 90 %.
+- The mixer: a channel's block whose data lies in one place is now mixed by one loop over locals for each format
+  (Step, Fetch and SampleBlock written out, no call per sample). Picture and sound byte-identical in all three checks.
