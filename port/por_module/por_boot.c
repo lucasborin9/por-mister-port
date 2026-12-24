@@ -22,7 +22,7 @@
 #define GAME_MAIN 0x02000c3cu     // the game's NitroMain
 
 #define JUMP_PAGE 0x01ff0000u
-#define JUMP_PAGE_SIZE 0x2000u // the rest of the page is the host's (port/nsp_mister/gx_ports.c)
+#define JUMP_PAGE_SIZE 0x1fc0u // then the test room setting (SETTING_TEST_ROOM); the page from 0x2000 is the host's (port/nsp_mister/gx_ports.c)
 #define JUMP_SLOT 8u
 static unsigned int sNextSlot = JUMP_PAGE; // the jump page's first free slot, after the patches'
 
@@ -153,6 +153,9 @@ static void PatchEmblem(void) {
     *result = 0xE1A00003u; // mov r0, r3
 }
 
+static int sTestArea;
+static void PatchTestRoom(void);
+
 int por_is_overlay(unsigned int start, unsigned int size) {
     for (unsigned int i = 0; i < sOverlayCount; i++) {
         if (sOverlays[i].start == start && sOverlays[i].size == size) {
@@ -162,6 +165,9 @@ int por_is_overlay(unsigned int start, unsigned int size) {
             pc_host->log(line);
             if (i == 25u && start <= EMBLEM_STATE3_CALL && EMBLEM_BLANK_CHECK + 0x3Cu <= start + size) {
                 PatchEmblem();
+            }
+            if (i == 27u && sTestArea >= 0) {
+                PatchTestRoom();
             }
             return 1;
         }
@@ -393,6 +399,80 @@ void por_sprite_quad(int x, int y, unsigned int attr) {
     REG32(0x04000504u) = 0; // END_VTXS
 }
 
+// A test mode that starts the game in a chosen room, for speed runs over the whole game (run_por.sh tour), as DoS's
+// port had. POR_TEST_ROOM=<area>:<sector>:<room>[:<x>:<y>[:<save slot>]], in decimal, x and y in pixels (default 128,
+// 96, as DSVEdit's), the save slot default 0. It does what DSVEdit's room test does (LagoLunatic/DSVEdit,
+// asm/por_room_test.asm, MIT): the state function of overlay 27 becomes one that sets the game's state to 0 (loading a
+// save), loads the save, puts the player in the room and returns 0. The addresses are DSVEdit's, for PoR (USA)
+#define TEST_STATE 0x022E01A0u
+#define GAME_STATE 0x020F6284u
+#define LOAD_SAVE 0x02042FA4u
+#define PLAYER_PLACE 0x021119A0u // area at +0x0A, sector +0x0B, room +0x0C, x +0x1C, y +0x20 (20.12)
+// The module's libc has no environment: the host copies POR_TEST_ROOM here (port/nsp_mister/nsp_mister.c), before
+// the jump slots, which never reach so far
+#define SETTING_TEST_ROOM 0x01FF1FC0u
+
+static int sTestArea = -1;
+static int sTestSector, sTestRoom, sTestX = 128, sTestY = 96, sTestSlot;
+
+int por_test_room_state(void) {
+    *(volatile unsigned int *)(PcAddress)GAME_STATE = 0;
+    ((void (*)(int))(PcAddress)LOAD_SAVE)(sTestSlot);
+    volatile unsigned char *place = (volatile unsigned char *)(PcAddress)PLAYER_PLACE;
+    place[0x0A] = (unsigned char)sTestArea;
+    place[0x0B] = (unsigned char)sTestSector;
+    place[0x0C] = (unsigned char)sTestRoom;
+    *(volatile unsigned int *)(PcAddress)(PLAYER_PLACE + 0x1Cu) = (unsigned int)sTestX << 12;
+    *(volatile unsigned int *)(PcAddress)(PLAYER_PLACE + 0x20u) = (unsigned int)sTestY << 12;
+    char line[128];
+    snprintf(line, sizeof line, "por-test: area %d sector %d room %d from save slot %d, at frame %u", sTestArea,
+             sTestSector, sTestRoom, sTestSlot, pc_host->frame_count());
+    pc_host->log(line);
+    return 0;
+}
+
+static int ParseInt(const char **s, int *out) {
+    int v = 0, digits = 0;
+    while (**s >= '0' && **s <= '9') {
+        v = v * 10 + (*(*s)++ - '0');
+        digits++;
+    }
+    if (digits) {
+        *out = v;
+    }
+    if (**s == ':') {
+        (*s)++;
+    }
+    return digits;
+}
+
+static void ReadTestRoom(void) {
+    const char *s = (const char *)(PcAddress)SETTING_TEST_ROOM;
+    if (*s == 0) {
+        return;
+    }
+    int area = -1;
+    if (!ParseInt(&s, &area) || !ParseInt(&s, &sTestSector) || !ParseInt(&s, &sTestRoom)) {
+        pc_host->log("por-test: POR_TEST_ROOM is <area>:<sector>:<room>[:<x>:<y>[:<slot>]]");
+        return;
+    }
+    ParseInt(&s, &sTestX);
+    ParseInt(&s, &sTestY);
+    ParseInt(&s, &sTestSlot);
+    sTestArea = area;
+}
+
+static void PatchTestRoom(void) {
+    volatile unsigned int *code = (volatile unsigned int *)(PcAddress)TEST_STATE;
+    if (code[0] != 0xE92D4030u || code[1] != 0xE24DD00Cu) {
+        pc_host->log("por-test: overlay 27's state isn't as expected, so no test room");
+        return;
+    }
+    code[0] = 0xe51ff004u; // ldr pc, [pc, #-4]
+    code[1] = (unsigned int)(PcAddress)por_test_room_state;
+    por_clear_code_cache(TEST_STATE, TEST_STATE + 8u);
+}
+
 static void PatchSpriteQuad(void) {
     volatile unsigned int *code = (volatile unsigned int *)(PcAddress)SPRITE_QUAD;
     if (code[0] != 0xE92D4FF0u || code[1] != 0xE24DD004u || code[2] != 0xE59F31BCu) {
@@ -418,6 +498,7 @@ void NitroMain(void) {
     PatchLoader();
     PatchStreamPace();
     PatchSpriteQuad();
+    ReadTestRoom();
     por_clear_code_cache(0x01ff8000u, 0x02000000u);
     por_clear_code_cache(0x02000000u, 0x02400000u);
     pc_host->log("por: game code loaded and patched, starting it");

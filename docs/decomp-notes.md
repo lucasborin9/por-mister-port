@@ -215,3 +215,12 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   the same 25 words and writes them through the SDK layer's register path, without a gx_ports stub for each. Its first
   three words are checked first. Same GPU sums and sound over the 17,600 frames. Under qemu in play: the game's
   thread 11.0 → 10.8 ms a frame on average, its longest frame 26.6 → 18.9 ms; the stubs left the profile.
+- **Tour** (`run_por.sh tour`, the user's request: speed in many places, bosses too): ten places, a minute each, from
+  file 1 of the user's save, walking, jumping and attacking. The module's test room (`POR_TEST_ROOM`, `por_boot.c`)
+  does DSVEdit's room test (asm/por_room_test.asm): overlay 27's state function (0x022E01A0) becomes one that sets the
+  game state to 0, loads the save (0x02042FA4) and writes area, sector, room and position at 0x021119AA-0x021119C0.
+  The module's libc has no environment, so the host copies the setting to 0x01FF1FC0, past the jump slots. On the PC
+  every one of the ten rooms loads at frame 22. A character from early in the game dies in most of them; the game then
+  loads the room again, and part of the minute is the Game Over screen, so the summary gives each place's lowest five
+  seconds as well as its average. `tools/por_rooms.py` lists the boss rooms (`tools/por_rooms.txt`) from the
+  extracted ROM by DSVEdit's room layout. No HP address was found (DSVEdit has none for the player).

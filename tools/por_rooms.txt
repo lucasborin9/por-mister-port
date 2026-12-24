@@ -1,0 +1,93 @@
+0:0:9  Dracula's Castle   Behemoth(0x8b) at 320,176
+  sector 0:0 has 14 rooms
+0:1:7  Dracula's Castle   Behemoth(0x8b) at 256,176
+  sector 0:1 has 25 rooms
+  sector 0:2 has 30 rooms
+  sector 0:3 has 16 rooms
+0:4:10  Dracula's Castle   Keremet(0x8c) at 256,176
+  sector 0:4 has 19 rooms
+  sector 0:5 has 6 rooms
+  sector 0:6 has 14 rooms
+0:7:2  Dracula's Castle   Death(0x90) at 256,96
+  sector 0:7 has 28 rooms
+0:8:15  Dracula's Castle   Stella(0x91) at 256,128
+  sector 0:8 has 17 rooms
+0:9:1  Dracula's Castle   Dracula(0x99) at 256,176; ?(0x9a) at 256,176; Dracula(0x99) at 256,176; ?(0x9a) at 256,176
+  sector 0:9 has 4 rooms
+  sector 0:10 has 25 rooms
+0:11:1  Dracula's Castle   Stella(0x91) at 256,96; Whip's Memory(0x98) at 192,160
+  sector 0:11 has 6 rooms
+  sector 0:12 has 1 rooms
+area 0: 13 sectors
+  sector 1:0 has 27 rooms
+  sector 1:1 has 13 rooms
+1:2:11  City of Haze       Dullahan(0x8a) at 176,160
+  sector 1:2 has 25 rooms
+area 1: 3 sectors
+  sector 2:0 has 8 rooms
+  sector 2:1 has 21 rooms
+2:2:20  13th Street        Werewolf(0x95) at 288,144
+  sector 2:2 has 23 rooms
+area 2: 3 sectors
+3:0:12  Sandy Grave        Astarte(0x8d) at 256,176
+  sector 3:0 has 25 rooms
+  sector 3:1 has 34 rooms
+area 3: 2 sectors
+  sector 4:0 has 28 rooms
+4:1:8  Forgotten City     Mummy Man(0x97) at 128,148
+  sector 4:1 has 35 rooms
+area 4: 2 sectors
+  sector 5:0 has 48 rooms
+  sector 5:1 has 22 rooms
+5:2:12  Nation of Fools    Legion(0x8e) at 384,336
+  sector 5:2 has 13 rooms
+area 5: 3 sectors
+6:0:5  Burnt Paradise     Medusa(0x96) at 256,0
+  sector 6:0 has 51 rooms
+  sector 6:1 has 22 rooms
+area 6: 2 sectors
+7:0:14  Forest of Doom     Dagon(0x8f) at 176,256
+  sector 7:0 has 17 rooms
+  sector 7:1 has 22 rooms
+  sector 7:2 has 19 rooms
+area 7: 3 sectors
+8:0:4  Dark Academy       The Creature(0x94) at 448,128
+  sector 8:0 has 12 rooms
+  sector 8:1 has 7 rooms
+  sector 8:2 has 26 rooms
+  sector 8:3 has 8 rooms
+area 8: 4 sectors
+9:0:10  Nest of Evil       ?(0x81) at 240,176
+9:0:20  Nest of Evil       ?(0x82) at 224,160
+9:0:29  Nest of Evil       ?(0x83) at 256,160
+9:0:38  Nest of Evil       ?(0x84) at 256,128
+9:0:41  Nest of Evil       The Creature(0x94) at 192,160; The Creature(0x94) at 288,160
+9:0:47  Nest of Evil       ?(0x85) at 192,160
+9:0:57  Nest of Evil       ?(0x87) at 256,160
+9:0:61  Nest of Evil       Doppelganger(0x86) at 256,160; Stella(0x91) at 256,160
+  sector 9:0 has 64 rooms
+area 9: 1 sectors
+10:0:3  Boss Rush          ?(0x81) at 240,176
+10:0:6  Boss Rush          ?(0x82) at 192,160
+  sector 10:0 has 8 rooms
+10:1:1  Boss Rush          Dullahan(0x8a) at 256,176
+10:1:2  Boss Rush          Behemoth(0x8b) at 256,176
+10:1:3  Boss Rush          Keremet(0x8c) at 256,176
+10:1:4  Boss Rush          Astarte(0x8d) at 256,176
+10:1:5  Boss Rush          Legion(0x8e) at 256,176
+10:1:6  Boss Rush          Dagon(0x8f) at 176,256
+10:1:7  Boss Rush          Stella(0x91) at 256,176
+10:1:8  Boss Rush          Brauner(0x93) at 256,176
+  sector 10:1 has 10 rooms
+10:2:2  Boss Rush          The Creature(0x94) at 256,176
+10:2:4  Boss Rush          Medusa(0x96) at 256,176
+10:2:6  Boss Rush          Mummy Man(0x97) at 128,148
+10:2:8  Boss Rush          Werewolf(0x95) at 256,176
+10:2:10  Boss Rush          Death(0x90) at 256,176
+  sector 10:2 has 12 rooms
+area 10: 3 sectors
+11:0:0  Lost Gallery       Brauner(0x93) at 256,176; Brauner(0x93) at 256,176; Brauner(0x93) at 256,176
+  sector 11:0 has 1 rooms
+area 11: 1 sectors
+  sector 12:0 has 1 rooms
+area 12: 1 sectors
