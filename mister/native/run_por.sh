@@ -4,7 +4,7 @@
 #   sh /media/fat/por-native/run_por.sh measure  plays by itself into the castle grounds (~5 min) and notes where the time goes
 #                                                 from the forest dialogue on (PROFILE_FROM=<frame> to choose); leave the controller alone. It starts
 #                                                 without a save and never touches yours
-#   sh /media/fat/por-native/run_por.sh tour     ten places of the game from your save, five of them bosses, a minute each
+#   sh /media/fat/por-native/run_por.sh tour     ten places of the game chosen for what they draw, five of them bosses, a minute each
 #                                                 (~12 min): the frames a second of each at the end; leave the controller alone
 #   sh /media/fat/por-native/run_por.sh replay por-<time> [from] [to]  plays a run of yours (here or in logs/) again from its .inputs and
 #                                                 .sav up to frame <to> (default 15000, ~5 min; 60 frames a second) and
@@ -126,16 +126,21 @@ if [ "$SECS" = measure ]; then
     DOS_PROFILE_FROM="${PROFILE_FROM:-6500}" PCPROF_OUT="$WORK/profile"
   [ -f "$WORK/profile" ] && cp "$WORK/profile" "$HERE/${NAME%.log}.profile"
 elif [ "$SECS" = tour ]; then
-  # Ten places in the game, a minute each, from your save's file 1 (a copy: yours stays as it is), by the module's test
-  # room (POR_TEST_ROOM, port/por_module/por_boot.c): walking left and right, jumping and attacking. Half are boss rooms.
-  # A character from early in the game may fall to a late boss: the game then loads the room again, so the minute goes on.
-  # TOUR_ROOMS="<area>:<sector>:<room>[:<x>:<y>] ..." picks others (bosses: tools/por_rooms.txt)
+  # Ten places in the game, a minute each, by the module's test room (POR_TEST_ROOM, port/por_module/por_boot.c), from
+  # file 6 of a copy of your save (yours stays as it is): an empty file, so that no boss is beaten yet, and the player
+  # can't die in a test room. Walking left and right, jumping and attacking. Chosen by a scan of every room on the PC
+  # (tools/por_room_stats.py, docs/decomp-notes.md): the biggest room (0:5:2, 5x4 screens, 15 enemies), the most
+  # enemies (Sandy Grave 3:0:19, 13, translucent sand), the most 3D (the keep's stairway 0:9:3), a translucent layer
+  # (0:3:4), the portraits' effects (0:11:0); then Legion (Boss Rush 10:1:5, where it starts at once), Dracula, Brauner,
+  # Mummy Man and Death.
+  # TOUR_ROOMS="<area>:<sector>:<room>[:<x>:<y>[:<file - 1>]] ..." picks others (bosses: tools/por_rooms.txt)
   SAVE="${ROM%.nds}.sav"
-  [ -f "$SAVE" ] || { echo "The tour starts from your save's file 1: play to the first save point once first" | tee -a "$LOG"; exit 1; }
+  [ -f "$SAVE" ] || { echo "The tour needs your save: start the game once first" | tee -a "$LOG"; exit 1; }
   { uname -a; ls -la "$HERE"; } >> "$LOG" 2>&1
   ln -s "$ROM" "$WORK/tour.nds"
   ROM="$WORK/tour.nds"
-  ROOMS="${TOUR_ROOMS:-0:2:12 1:0:10 1:2:11 2:1:8 3:0:12 4:0:10 5:2:12 6:0:20 7:0:14 0:7:2}"
+  ROOMS="${TOUR_ROOMS:-0:5:2:128:96:5 3:0:19:128:96:5 0:9:3:128:96:5 0:3:4:128:96:5 0:11:0:128:96:5
+    10:1:5:128:96:5 0:9:1:128:96:5 11:0:0:128:96:5 4:1:8:128:96:5 0:7:2:128:96:5}"
   PRESSES=
   F=60; while [ $F -le 3600 ]; do
     PRESSES="$PRESSES,$F:RIGHT*110,$((F + 120)):LEFT*110"; F=$((F + 240))

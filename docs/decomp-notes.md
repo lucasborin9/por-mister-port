@@ -268,3 +268,18 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   JONATHAN, RICHTER, SISTERS and OLD AXE ARMOR, then NORMAL/HARD and the name; each of the three bonus modes starts in
   the forest and walks, jumps and attacks on the PC. With the finished save: Boss Rush (course select, the fights),
   the sound mode and the options open and work.
+- **Third tour** (`por-20261224-005342`, with the finished save): 59.7-60.0 fps everywhere; the City of Haze room's
+  game thread 13.3 ms at the median (16.1 before the direct port writes). But a finished save has every boss beaten,
+  so its boss rooms were empty (only Dracula fights): a test room from an empty file (file 6) has them.
+- **Rooms chosen by a scan** (the user's criteria: big, many enemies or sprites, 3D, transparency, scaling):
+  `tools/por_room_stats.py` lists every room's size in screens (its largest layer), enemies and entities, and
+  translucent layers (opacity under 0x1F) from the extracted ROM by DSVEdit's layout (room word 2, 4 layers of 16
+  bytes, opacity at +2). In a test room the module reports frames 150-269 (`por-scan:` lines): sprite quads a frame,
+  BLDCNT, the 3D fog and alpha bits, and an affine BG rotated or scaled on either screen; the 3D polygons come from
+  the GPU frame log (RAM_COUNT is only brought up to date when the game reads the 3D status). 702 rooms of areas 0-8
+  on the PC in ~7 minutes: every room blends (the HUD) and has 3D alpha on, none uses fog or an affine BG, so the
+  game's rotation and scaling are its own polygons. Biggest 0:5:2 and 0:5:4 (5x4, 15 and 14 enemies); most sprite
+  quads 4:0:6 (839 a frame); most 3D beyond sprites among rooms of 2+ screens 0:9:3 (516 polygons); the heaviest
+  rooms are save rooms (3:0:23, 1,204 polygons, 9.0 ms under qemu). Bosses: Dracula (0:9:1), Brauner (11:0:0, after
+  his cutscene), Mummy Man (4:1:8) and Death (0:7:2) fight from a test room; Legion (5:2:12) and Behemoth don't
+  (their fights start on entering), Boss Rush's Legion (10:1:5) does.

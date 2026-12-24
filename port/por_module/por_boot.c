@@ -372,7 +372,10 @@ static inline int Sext16(unsigned int v) {
     return (int)(v << 16) >> 16;
 }
 
+static unsigned int sSpriteQuads; // counted for a test room's report (TestRoomReport)
+
 void por_sprite_quad(int x, int y, unsigned int attr) {
+    sSpriteQuads++;
     unsigned int tile = attr & 0xfffu;
     unsigned int s0 = (tile & 7u) << 16, t0 = (tile >> 3) << 16;
     unsigned int s1 = s0 + 0x10000u, t1 = t0 + 0x10000u;
@@ -455,6 +458,63 @@ int por_test_room_state(void) {
 #define UNLOCK_FLAGS 0x0213D359u
 #define UNLOCK_ALL 0x5Eu
 
+// A test room's report, to choose rooms for the tour: over frames 150-269 the sprite quads each frame (the 3D polygons
+// are in the GPU's frame log, DOS_FRAME_LOG), and what the display does: alpha blending or brightness (BLDCNT), the
+// 3D engine's fog and alpha (DISP3DCNT), and a rotated or scaled BG (an affine BG on with a matrix other than 1:1) on
+// either screen. One line at frame 270
+#define REPORT_FROM 150u
+#define REPORT_AT 270u
+
+static unsigned int ReadIo32(unsigned int addr) {
+    return *(volatile unsigned int *)(PcAddress)addr;
+}
+
+static unsigned short ReadIo16(unsigned int addr) {
+    return *(volatile unsigned short *)(PcAddress)addr;
+}
+
+// Whether the engine at base (0x04000000 main, 0x04001000 sub) shows an affine BG that is rotated or scaled
+static int Affine(unsigned int base) {
+    unsigned int dispcnt = ReadIo32(base), mode = dispcnt & 7u;
+    int found = 0;
+    for (unsigned int bg = 2; bg <= 3; bg++) {
+        int affine = bg == 3 ? mode >= 1 && mode <= 5 : mode >= 2 && mode <= 5;
+        if (affine && (dispcnt & (1u << (8 + bg)))) {
+            unsigned int at = base + (bg == 2 ? 0x20u : 0x30u);
+            if (ReadIo16(at) != 0x100u || ReadIo16(at + 2u) != 0u) {
+                found = 1;
+            }
+        }
+    }
+    return found;
+}
+
+static void TestRoomReport(void) {
+    static unsigned int lastQuads, frames, quads, quadsMax, blend, fog, alpha3d, affineMain, affineSub;
+    unsigned int frame = pc_host->frame_count();
+    unsigned int q = sSpriteQuads - lastQuads;
+    lastQuads = sSpriteQuads;
+    if (frame < REPORT_FROM || frame > REPORT_AT) {
+        return;
+    }
+    if (frame < REPORT_AT) {
+        frames++, quads += q;
+        quadsMax = q > quadsMax ? q : quadsMax;
+        unsigned int effect = (ReadIo16(0x04000050u) >> 6) & 3u, effectSub = (ReadIo16(0x04001050u) >> 6) & 3u;
+        blend |= (effect == 1u ? 1u : effect != 0u ? 2u : 0u) | (effectSub == 1u ? 4u : effectSub != 0u ? 8u : 0u);
+        unsigned int d3 = ReadIo16(0x04000060u);
+        fog |= (d3 >> 7) & 1u, alpha3d |= (d3 >> 3) & 1u;
+        affineMain |= (unsigned int)Affine(0x04000000u), affineSub |= (unsigned int)Affine(0x04001000u);
+        return;
+    }
+    char line[200];
+    snprintf(line, sizeof line,
+             "por-scan: %d:%d:%d sprite quads %u avg %u max, blend %x fog %u alpha3d %u affine main %u sub %u",
+             sTestArea, sTestSector, sTestRoom, frames ? quads / frames : 0,
+             quadsMax, blend, fog, alpha3d, affineMain, affineSub);
+    pc_host->log(line);
+}
+
 // The SDK layer's hook at each vblank interrupt (sdk/nitro/os/os_interrupt.c, weak there)
 void pc_debug_vblank(void) {
     if (*(volatile unsigned int *)(PcAddress)SETTING_UNLOCK != 0) {
@@ -470,6 +530,7 @@ void pc_debug_vblank(void) {
     if (stats[3] != 0) {
         stats[2] = stats[3];
     }
+    TestRoomReport();
 }
 
 static int ParseInt(const char **s, int *out) {
