@@ -1206,13 +1206,144 @@ index 9be6c75..c9d3492 100644
  
  static void SoftwareRender(const Gpu3dPolygonList *list) {
 diff --git a/host/input.c b/host/input.c
-index 127c985..02d2ceb 100644
+index 127c985..0a59bf4 100644
 --- a/host/input.c
 +++ b/host/input.c
-@@ -432,6 +432,45 @@ static void ReadAutopress(void) {
+@@ -360,76 +360,132 @@ static void ReadControl(void) {
      }
  }
  
++// por-mister: the list is read once into these; reading the whole text again at every poll was ~3 % of a tour's time
++typedef struct {
++    unsigned int at, held, x, y;
++    int button;  // index in sButtonNames, -1 for a touch, -2 for a name that is neither
++} Autopress;
++
++static Autopress *ParseAutopress(const char *list, size_t *count) {
++    Autopress *presses = NULL;
++    size_t used = 0, size = 0;
++    while (list != NULL && *list != '\0') {
++        char name[16] = {0};
++        Autopress press = {.held = AUTOPRESS_FRAMES, .button = -2};
++        int length = 0;
++        if (SDL_sscanf(list, "%u:%15[A-Z]%n", &press.at, name, &length) != 2) {
++            SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "NITROSDK_PC_AUTOPRESS stops being read at \"%.32s\"", list);
++            break;
++        }
++        list += length;
++        if (*list == '@' && SDL_sscanf(list, "@%u/%u%n", &press.x, &press.y, &length) == 2) {
++            if (SDL_strcmp(name, "TOUCH") == 0) {
++                press.button = -1;
++            }
++            list += length;
++        }
++        if (*list == '*' && SDL_sscanf(list, "*%u%n", &press.held, &length) == 1) {
++            list += length;
++        }
++        if (*list == ',' || *list == '\n') {
++            list++;
++        }
++        for (size_t i = 0; press.button == -2 && i < SDL_arraysize(sButtonNames); i++) {
++            if (SDL_strcmp(name, sButtonNames[i].name) == 0) {
++                press.button = (int)i;
++            }
++        }
++        if (used == size) {
++            size = size ? size * 2 : 64;
++            presses = SDL_realloc(presses, size * sizeof(*presses));
++        }
++        presses[used++] = press;
++    }
++    *count = used;
++    return presses;
++}
++
+ static void ReadAutopress(void) {
+-    static const char *start;
++    static Autopress *presses;
++    static size_t count, first;
+     static bool loaded;
+     static bool ordered;
+     uint32_t frame = pc_lcd_frame_count();
+ 
+     if (!loaded) {
+         loaded = true;
+-        start = SDL_getenv("NITROSDK_PC_AUTOPRESS");
+-        if (start != NULL && start[0] == '@') {
++        const char *text = SDL_getenv("NITROSDK_PC_AUTOPRESS");
++        if (text != NULL && text[0] == '@') {
+             ordered = true;
+-            start = SDL_LoadFile(start + 1, NULL);
+-            if (start == NULL) {
++            text = SDL_LoadFile(text + 1, NULL);
++            if (text == NULL) {
+                 SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "NITROSDK_PC_AUTOPRESS: %s", SDL_GetError());
+             }
+         }
++        presses = ParseAutopress(text, &count);
+     }
+-    const char *list = start;
+     bool past = true;
+-
+-    while (list != NULL && *list != '\0') {
+-        char name[16] = {0};
+-        unsigned int at = 0;
+-        unsigned int held = AUTOPRESS_FRAMES;
+-        unsigned int x = 0, y = 0;
+-        bool touch = false;
+-        int length = 0;
+-        if (SDL_sscanf(list, "%u:%15[A-Z]%n", &at, name, &length) != 2) {
+-            static bool reported;
+-            if (!reported) {
+-                reported = true;
+-                SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "NITROSDK_PC_AUTOPRESS stops being read at \"%.32s\"", list);
+-            }
++    for (size_t n = first; n < count; n++) {
++        const Autopress *press = &presses[n];
++        if (ordered && frame < press->at) {
+             return;
+         }
+-        list += length;
+-        if (*list == '@' && SDL_sscanf(list, "@%u/%u%n", &x, &y, &length) == 2) {
+-            touch = SDL_strcmp(name, "TOUCH") == 0;
+-            list += length;
+-        }
+-        if (*list == '*' && SDL_sscanf(list, "*%u%n", &held, &length) == 1) {
+-            list += length;
+-        }
+-        if (*list == ',' || *list == '\n') {
+-            list++;
+-        }
+-        if (ordered && frame < at) {
+-            return;
+-        }
+-        // The presses that are over before every one still to come need not be read again
+-        past = past && frame >= at + held;
++        // The presses that are over before every one still to come need not be looked at again
++        past = past && frame >= press->at + press->held;
+         if (ordered && past) {
+-            start = list;
++            first = n + 1;
+         }
+-        if (frame < at || frame >= at + held) {
++        if (frame < press->at || frame >= press->at + press->held) {
+             continue;
+         }
+-        if (touch) {
++        if (press->button == -1) {
+             sTouching = true;
+-            sTouchX = x;
+-            sTouchY = y;
+-            continue;
++            sTouchX = press->x;
++            sTouchY = press->y;
++        } else if (press->button >= 0) {
++            sPressed |= sButtonNames[press->button].keyinput;
++            sPressedXy |= sButtonNames[press->button].xy;
+         }
++    }
++}
++
 +// dos-mister: with NITROSDK_PC_INPUT_LOG naming a file, the buttons and touches the game gets are written there as
 +// NITROSDK_PC_AUTOPRESS reads them back ("@file"): with the same fixed clock, ROM and save the run plays again
 +static void LogInput(void) {
@@ -1234,28 +1365,29 @@ index 127c985..02d2ceb 100644
 +        return;
 +    }
 +    if (frame > since) {
-+        for (size_t i = 0; i < SDL_arraysize(sButtonNames); i++) {
+         for (size_t i = 0; i < SDL_arraysize(sButtonNames); i++) {
+-            if (SDL_strcmp(name, sButtonNames[i].name) == 0) {
+-                sPressed |= sButtonNames[i].keyinput;
+-                sPressedXy |= sButtonNames[i].xy;
 +            if ((pressed & sButtonNames[i].keyinput) || (xy & sButtonNames[i].xy)) {
 +                fprintf(file, "%u:%s*%u\n", since, sButtonNames[i].name, frame - since);
-+            }
-+        }
+             }
+         }
 +        if (touching) {
 +            fprintf(file, "%u:TOUCH@%u/%u*%u\n", since, x, y, frame - since);
 +        }
 +        fflush(file);
-+    }
+     }
 +    since = frame;
 +    pressed = sPressed;
 +    xy = sPressedXy;
 +    touching = sTouching;
 +    x = sTouchX;
 +    y = sTouchY;
-+}
-+
+ }
+ 
  static void ReadTouch(bool cursorTouch) {
-     MoveCursor(cursorTouch);
-     sTouching = false;
-@@ -561,7 +600,11 @@ void pc_input_poll(void) {
+@@ -561,7 +617,11 @@ void pc_input_poll(void) {
      }
      ReadAutopress();
      ReadControl();
@@ -2093,6 +2225,37 @@ index cbf81bb..c3ff314 100644
          if (sStream != NULL) {
              int queued = SDL_GetAudioStreamQueued(sStream);
              // Run dry, at the start or after the game fell behind, the queue is filled to its target with silence, so
+diff --git a/host/stream.c b/host/stream.c
+index f1d326c..21cd346 100644
+--- a/host/stream.c
++++ b/host/stream.c
+@@ -65,8 +65,16 @@ static uint64_t sBase;
+ static uint64_t sBaseReal;
+ static uint32_t sSpeed = 1;
+ 
++// por-mister: a clock the port may give in SDL_GetTicksNS's place, on SDL_GetTicksNS's time (the MiSTer's A9 timer:
++// there each SDL_GetTicksNS is a system call)
++uint64_t (*pc_stream_clock)(void);
++
++static uint64_t RealTicks(void) {
++    return pc_stream_clock != NULL ? pc_stream_clock() : SDL_GetTicksNS();
++}
++
+ uint64_t pc_stream_ticks_ns(void) {
+-    return sBase + (SDL_GetTicksNS() - sBaseReal) * sSpeed;
++    return sBase + (RealTicks() - sBaseReal) * sSpeed;
+ }
+ 
+ void pc_stream_delay_ns(uint64_t ns) {
+@@ -74,7 +82,7 @@ void pc_stream_delay_ns(uint64_t ns) {
+ }
+ 
+ static void SetSpeed(uint32_t speed) {
+-    uint64_t real = SDL_GetTicksNS();
++    uint64_t real = RealTicks();
+ 
+     sBase += (real - sBaseReal) * sSpeed;
+     sBaseReal = real;
 diff --git a/host/timer.c b/host/timer.c
 index e034267..dfab90a 100644
 --- a/host/timer.c

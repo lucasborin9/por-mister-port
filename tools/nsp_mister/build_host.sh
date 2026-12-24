@@ -28,7 +28,7 @@ done
 SRCS="$SRCS $N/third_party/stb/stb_truetype.c"
 # The port's own files (the repository's path has spaces, which $SRCS can't hold: hence the copies)
 rm -f "$GEN"/dos_*.c
-for f in nsp_mister/nsp_mister.c nsp_mister/gx_ports.c nsp_mister/frame_state.c nsp_mister/gpu_frame.c nsp_mister/net_stub.c \
+for f in nsp_mister/nsp_mister.c nsp_mister/fast_clock.c nsp_mister/gx_ports.c nsp_mister/frame_state.c nsp_mister/gpu_frame.c nsp_mister/net_stub.c \
          mister/mister_present.c gl3d/gpu3d_gl.c gl2d/gpu2d_gl.c; do
   cp "$PORT/port/$f" "$GEN/dos_$(basename "$f")"
 done

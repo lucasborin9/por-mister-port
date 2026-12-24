@@ -39,3 +39,4 @@ por-*.driver
 
 # Local details for Claude (network address, paths)
 CLAUDE.local.md
+libc.so.6

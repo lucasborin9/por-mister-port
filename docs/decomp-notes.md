@@ -298,3 +298,13 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   game core on the MiSTer with nothing wireless; it now returns while none is waiting. Same GPU sums; the sound is the
   same for 134 s of the 17,600 frames, then shifted in time (no second louder or softer by more than 0.2 %): the fixed
   clock moves at each host call, and the tick no longer asks the time.
+- **The stairway's libc, by name** (the MiSTer's libc.so.6, its exported names; nsp_prof.py reads it from the folder):
+  of its 12.4 %, 3.4 % is `__libc_do_syscall`, 3.3 memcpy, 3.3 the tour's own button list (vsscanf, rawmemchr and
+  strtol: NITROSDK_PC_AUTOPRESS was read again whole at each poll), 1.0 memcmp. memcpy is mostly the frame handed to
+  the second core (dos_gpu_frame_take and dos_gl3d_hold, ~270 KB a frame: "take" 0.6-0.7 ms in the log).
+- **The button list is read once** (host/input.c), into an array: same presses, same sums and sound.
+- **The clock from the A9's global timer** (port/nsp_mister/fast_clock.c): SDL_GetTicksNS is a system call on the
+  MiSTer, and the host reads the clock at each timer and display register access. The 64-bit global timer the two
+  cores share (0xFFFEC200) is read through /dev/mem, its rate measured against the kernel's clock over 100 ms at
+  start; the host's stream clock (pc_stream_clock) takes it. Without /dev/mem (the PC) or with DOS_FAST_CLOCK=0 the
+  clock stays SDL's. The log says the rate and how far the two clocks are apart after 20 ms.

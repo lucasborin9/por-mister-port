@@ -4,7 +4,8 @@ part and by function.
 
     nsp_prof.py <file.profile> <folder with the packaged nsp-armhf and por_module.so> [--top N]
 
-The folder is ~/dos-mister/src/packaged, which scripts/docker/package_dos_native.sh fills. The game's own code gets its
+The folder holds the unstripped builds of the same run (~/por-mister/src), and the MiSTer's libc as libc.so.6 if its
+samples are to be named. The game's own code gets its
 names from decomp/config (an address in an overlay can belong to several: it is given as ov?:address)."""
 import argparse, bisect, collections, pathlib, re, subprocess
 
@@ -24,8 +25,8 @@ class Names:
         return self.name[i] if i >= 0 else hex(address)
 
 
-def nm(path):
-    out = subprocess.run(["nm", "--defined-only", str(path)], capture_output=True, text=True).stdout
+def nm(path, dynamic=False):
+    out = subprocess.run(["nm", "--defined-only"] + ["-D"] * dynamic + [str(path)], capture_output=True, text=True).stdout
     rows = [l.split() for l in out.splitlines()]
     return Names((int(r[0], 16) & ~1, r[2]) for r in rows if len(r) == 3 and r[1] in "tTwW" and r[2][0] != "$")
 
@@ -56,6 +57,10 @@ for line in open(a.profile):
 
 host, module = nm(a.folder / "nsp-armhf"), nm(a.folder / "por_module.so")
 offsets = {"por_module.so": segments(a.folder / "por_module.so")}
+# The MiSTer's libc, if it is in the folder as libc.so.6: its exported names (it is stripped)
+libc_file = a.folder / "libc.so.6"
+libc = nm(libc_file, dynamic=True) if libc_file.exists() else None
+if libc: offsets["libc"] = segments(libc_file)
 # The host is linked at a fixed address: code at its executable segment
 flags = subprocess.run(["readelf", "-lW", str(a.folder / "nsp-armhf")], capture_output=True, text=True).stdout
 code = re.search(r"LOAD\s+0x\w+ 0x(\w+) 0x\w+ 0x(\w+) 0x\w+ R E", flags)
@@ -78,6 +83,10 @@ for pc in pcs:
             at = pc - lo + off
             address = next((at - o + v for o, v, s in offsets[lib] if o <= at < o + s), at)
             part, name = "module", module(address)
+        elif libc and lib.startswith("libc"):
+            at = pc - lo + off
+            address = next((at - o + v for o, v, s in offsets["libc"] if o <= at < o + s), at)
+            part, name = lib, libc(address)
         else:
             part = name = lib
     parts[part] += 1
