@@ -391,3 +391,19 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   0x01FF1FB0, below the unlock setting), as their words at the ports add up to, instead of one word at a time through
   the port writer. Picture and sound byte-identical in all checks; under qemu the stairway's game thread went from
   11.2 to 6.8 ms a frame (qemu makes calls through pointers dear; ~0.5 ms expected on the A9).
+
+### The mixer on the second core (2026-12-24)
+- The whole-command call gained nothing to speak of on the MiSTer: the port writer's 3.0 % became 0.5 % and
+  pc_gpu3d_command's 2.0 %; the stairway ran at 58.9 fps (game CPU 15.5 ms median).
+- The mixer (~2 ms a frame of the game's thread there) now runs on a thread of its own on the second core, above the
+  drawing (host/sound.c, PostJob). The game's thread hands over a job for each stretch of output: the playing
+  channels' registers and a copy of the very bytes the stretch takes. It works out by itself where each channel is and
+  when a one-shot ends (timer, length, frames), which is all it reads back, so unlike with the geometry thread it never
+  waits, but for a full ring (16 jobs, ~80 ms). Capture, the output selector and unmapped data are mixed on the game's
+  thread after a drain; none of the test runs had any.
+- On by default on the MiSTer; NITROSDK_PC_SOUND_THREAD=0 turns it off. On the PC only with 1.
+- Sound byte-identical with and without the thread: the 17,600-frame run (voices included), the stairway and the
+  portrait hall. Five real-clock runs of the stairway, 5,600 frames each, with it: no hang. Under qemu the game's
+  thread takes the same time either way, so the gain is for the MiSTer to show.
+- The host pins its helper threads to CPU 1, so parallel real-clock runs on the PC share it and their frame rates
+  mean nothing.

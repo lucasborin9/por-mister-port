@@ -2426,10 +2426,38 @@ index 4a0ae21..fa6f273 100644
      SDL_free(sFnt);
      sFat = sFnt = NULL;
 diff --git a/host/sound.c b/host/sound.c
-index cbf81bb..c427790 100644
+index cbf81bb..c028fd1 100644
 --- a/host/sound.c
 +++ b/host/sound.c
-@@ -116,6 +116,13 @@ void pc_sound_set_focused(bool focused) {
+@@ -6,6 +6,7 @@
+ #include "stream.h"
+ 
+ #include <SDL3/SDL.h>
++#include <stdatomic.h>
+ 
+ #define REG_BASE 0x04000400u
+ #define REG_SIZE 0x120u
+@@ -83,6 +84,19 @@ static SDL_AudioStream *sStream;
+ // the mixer's rate
+ static SDL_IOStream *sDump;
+ static uint64_t sMixedFrames;
++
++// por-mister: with the mixer on a thread of its own (see PostJob), what the game's thread knows of each channel: where
++// it is, worked out from the registers alone, and the state of a channel started since the last job
++typedef struct Place {
++    uint32_t position;
++    uint64_t phase;
++} Place;
++static bool sThreaded;
++static Place sPlaces[CHANNEL_COUNT];
++static Channel sStartState[CHANNEL_COUNT];
++static uint32_t sStarted; // a bit for each channel
++static void StartMixerThread(void);
++static void DrainMixer(void);
+ static float sRatio = 1.0f;
+ 
+ static const int16_t sAdpcmSteps[89] = {
+@@ -116,6 +130,13 @@ void pc_sound_set_focused(bool focused) {
      ApplyGain();
  }
  
@@ -2443,20 +2471,32 @@ index cbf81bb..c427790 100644
  bool pc_sound_init(void) {
      SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, OUTPUT_RATE};
  
-@@ -124,6 +131,12 @@ bool pc_sound_init(void) {
+@@ -124,6 +145,14 @@ bool pc_sound_init(void) {
      if (dump != NULL) {
          sDump = SDL_IOFromFile(dump, "wb");
      }
 +#if defined(DOS_MISTER)
 +    if (dos_nsp_mister_audio_on()) {
 +        sMister = true;
++        StartMixerThread();
 +        return true;
 +    }
 +#endif
++    StartMixerThread();
      if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
          SDL_LogError(SDL_LOG_CATEGORY_AUDIO, "SDL_InitSubSystem: %s", SDL_GetError());
          return false;
-@@ -164,8 +177,15 @@ static void Stop(int ch) {
+@@ -142,6 +171,9 @@ bool pc_sound_init(void) {
+ }
+ 
+ void pc_sound_reset(void) {
++    DrainMixer();
++    SDL_zeroa(sPlaces);
++    sStarted = 0;
+     SDL_zeroa(sRegs);
+     SDL_zeroa(sSources);
+     SDL_zeroa(sCaptures);
+@@ -164,8 +196,15 @@ static void Stop(int ch) {
      sRegs[ChannelReg(ch, 3)] &= ~(CNT_BUSY >> 24);
  }
  
@@ -2472,7 +2512,17 @@ index cbf81bb..c427790 100644
      if (sSources[ch] != 0) {
          return pc_memmap_bus_pointer(sSources[ch] + offset, size);
      }
-@@ -263,15 +283,13 @@ static void Start(int ch) {
+@@ -244,8 +283,7 @@ static void Fetch(int ch, Channel *channel, uint32_t cnt) {
+     }
+ }
+ 
+-static void Start(int ch) {
+-    Channel *channel = &sChannels[ch];
++static void Start(int ch, Channel *channel) {
+     uint32_t cnt = Reg32(ChannelReg(ch, 0));
+ 
+     *channel = (Channel){0};
+@@ -263,15 +301,13 @@ static void Start(int ch) {
  }
  
  // Moves the channel on by a sample, looping or stopping at the end of its data. FALSE once it has stopped
@@ -2489,7 +2539,7 @@ index cbf81bb..c427790 100644
      if (CNT_FORMAT(cnt) == FORMAT_ADPCM && channel->position == loopStart) {
          channel->loopValue = channel->adpcmValue;
          channel->loopIndex = channel->adpcmIndex;
-@@ -290,6 +308,47 @@ static bool Step(int ch, Channel *channel, uint32_t cnt) {
+@@ -290,6 +326,47 @@ static bool Step(int ch, Channel *channel, uint32_t cnt) {
      return true;
  }
  
@@ -2537,7 +2587,7 @@ index cbf81bb..c427790 100644
  // Writes a sample of the unit's source to its buffer, going back to the start at the end or stopping if it captures
  // once
  static void CaptureSample(int unit, int32_t input) {
-@@ -333,20 +392,16 @@ static void MixFrame(int16_t *out, int16_t *stream) {
+@@ -333,20 +410,16 @@ static void MixFrame(int16_t *out, int16_t *stream) {
          }
          Channel *channel = &sChannels[ch];
          uint64_t period = (uint64_t)(0x10000 - Reg16(ChannelReg(ch, 8))) * OUTPUT_RATE;
@@ -2562,7 +2612,7 @@ index cbf81bb..c427790 100644
          int32_t value = (sample * (int32_t)CNT_VOLUME(cnt) >> 7) >> kShifts[CNT_SHIFT(cnt)];
          int32_t valueLeft = value * (128 - (int32_t)CNT_PAN(cnt)) >> 7;
          int32_t valueRight = value * (int32_t)CNT_PAN(cnt) >> 7;
-@@ -390,6 +445,181 @@ static void MixFrame(int16_t *out, int16_t *stream) {
+@@ -390,6 +463,191 @@ static void MixFrame(int16_t *out, int16_t *stream) {
      stream[1] = (int16_t)SDL_clamp((right * master >> 7) / PC_STREAM_AUDIO_HEADROOM, -0x8000, 0x7fff);
  }
  
@@ -2570,7 +2620,8 @@ index cbf81bb..c427790 100644
 +// por-mister: a channel's block with its data in one place (sBlockData) and in one format: Step, Fetch and SampleBlock
 +// written out in one loop over locals, one for each format, with no call for each sample. They do what those do, in
 +// the same order, so the output is the same. On the MiSTer the mixer runs on the game's thread, ~12 % of the
-+// stairway's time with its calls
++// stairway's time with its calls. wrapped is where the data lies from the loop's start on once the channel has looped.
++// False once the channel has ended: the caller stops it
 +static inline int32_t AdpcmNext(const uint8_t *base, uint32_t position, int32_t *value, int *index) {
 +    const int nibble = (base[4 + position / 2] >> (position & 1 ? 4 : 0)) & 0xf;
 +    const int step = sAdpcmSteps[*index];
@@ -2606,12 +2657,12 @@ index cbf81bb..c427790 100644
 +            }                                                                                                          \
 +            if (position >= length) {                                                                                  \
 +                if (CNT_REPEAT(cnt) == REPEAT_ONE_SHOT) {                                                              \
-+                    Stop(ch);                                                                                          \
 +                    sample = 0;                                                                                        \
 +                    playing = false;                                                                                   \
 +                    break;                                                                                             \
 +                }                                                                                                      \
 +                position = loopStart;                                                                                  \
++                base = wrapped;                                                                                        \
 +                adpcmValue = channel->loopValue;                                                                       \
 +                adpcmIndex = channel->loopIndex;                                                                       \
 +            }                                                                                                          \
@@ -2646,8 +2697,8 @@ index cbf81bb..c427790 100644
 +        }                                                                                                              \
 +    }
 +
-+static void MixChannelFast(int ch, Channel *channel, uint32_t cnt, uint32_t format, const uint8_t *base,
-+                           uint32_t period, double reciprocal, uint32_t length, uint32_t loopStart, int32_t volume,
++static bool MixChannelFast(Channel *channel, uint32_t cnt, uint32_t format, const uint8_t *base,
++                           const uint8_t *wrapped, uint32_t period, double reciprocal, uint32_t length, uint32_t loopStart, int32_t volume,
 +                           int32_t pan, int shift, bool mixed, int count, int32_t *left, int32_t *right) {
 +    uint64_t phase = channel->phase;
 +    uint32_t position = channel->position;
@@ -2672,6 +2723,20 @@ index cbf81bb..c427790 100644
 +    channel->previous = previous;
 +    channel->adpcmValue = adpcmValue;
 +    channel->adpcmIndex = adpcmIndex;
++    return playing;
++}
++
++// The channels' sums at the master volume, as MixFrame has them
++static void MasterBlock(int16_t *out, int16_t *stream, int count, uint32_t soundcnt, const int32_t *left,
++                        const int32_t *right) {
++    int32_t master = (soundcnt & 0x8000) ? (int32_t)(soundcnt & 0x7f) : 0;
++    for (int i = 0; i < count; i++) {
++        int32_t l = left[i] * master >> 7, r = right[i] * master >> 7;
++        out[i * 2] = (int16_t)SDL_clamp(l, -0x8000, 0x7fff);
++        out[i * 2 + 1] = (int16_t)SDL_clamp(r, -0x8000, 0x7fff);
++        stream[i * 2] = (int16_t)SDL_clamp(l / PC_STREAM_AUDIO_HEADROOM, -0x8000, 0x7fff);
++        stream[i * 2 + 1] = (int16_t)SDL_clamp(r / PC_STREAM_AUDIO_HEADROOM, -0x8000, 0x7fff);
++    }
 +}
 +
 +// dos-mister: the same for count frames at a time, a channel after the other with its registers looked up once: nothing
@@ -2708,8 +2773,10 @@ index cbf81bb..c427790 100644
 +            sBlockData[ch] = Data(ch, 0, bytes);
 +        }
 +        if (sBlockData[ch] != NULL) {
-+            MixChannelFast(ch, channel, cnt, format, sBlockData[ch], period, reciprocal, length, loopStart, volume, pan,
-+                           shift, mixed, count, left, right);
++            if (!MixChannelFast(channel, cnt, format, sBlockData[ch], sBlockData[ch], period, reciprocal, length,
++                                loopStart, volume, pan, shift, mixed, count, left, right)) {
++                Stop(ch);
++            }
 +            sBlockData[ch] = NULL;
 +            continue;
 +        }
@@ -2730,23 +2797,300 @@ index cbf81bb..c427790 100644
 +        }
 +        sBlockData[ch] = NULL;
 +    }
-+    int32_t master = (soundcnt & 0x8000) ? (int32_t)(soundcnt & 0x7f) : 0;
-+    for (int i = 0; i < count; i++) {
-+        int32_t l = left[i] * master >> 7, r = right[i] * master >> 7;
-+        out[i * 2] = (int16_t)SDL_clamp(l, -0x8000, 0x7fff);
-+        out[i * 2 + 1] = (int16_t)SDL_clamp(r, -0x8000, 0x7fff);
-+        stream[i * 2] = (int16_t)SDL_clamp(l / PC_STREAM_AUDIO_HEADROOM, -0x8000, 0x7fff);
-+        stream[i * 2 + 1] = (int16_t)SDL_clamp(r / PC_STREAM_AUDIO_HEADROOM, -0x8000, 0x7fff);
-+    }
++    MasterBlock(out, stream, count, soundcnt, left, right);
 +    return true;
 +}
 +
  // Plays the output slightly faster or slower to keep the device's queue near its target as the DS's clock and the
  // device's drift apart, around the speed the clock runs at to follow the display (pc_lcd_display_scale). The change
  // stays too small to hear as pitch, so output the game falls behind on is a gap
-@@ -401,13 +631,26 @@ static void AdjustRate(int queued) {
+@@ -400,39 +658,324 @@ static void AdjustRate(int queued) {
+     SDL_SetAudioStreamFrequencyRatio(sStream, sRatio);
  }
  
++// Mixed frames, the first of them the output's frame first, to where the sound goes
++static void Output(const int16_t *chunk, const int16_t *streamed, int count, uint64_t first) {
++    pc_stream_audio(streamed, count, first);
++    if (sDump != NULL) {
++        SDL_WriteIO(sDump, chunk, (size_t)count * 4);
++        // Flushing reaches the disk, which is too slow to do for every chunk without holding the game up
++        if ((first + (uint64_t)count) / OUTPUT_RATE != first / OUTPUT_RATE) {
++            SDL_FlushIO(sDump);
++        }
++    }
++#if defined(DOS_MISTER)
++    if (sMister) {
++        dos_nsp_mister_audio(chunk, count);
++    }
++#endif
++    if (sStream != NULL) {
++        int queued = SDL_GetAudioStreamQueued(sStream);
++        // Run dry, at the start or after the game fell behind, the queue is filled to its target with silence, so
++        // that the output after has room to arrive late
++        if (queued == 0) {
++            static const int16_t kSilence[QUEUE_TARGET / 2];
++            SDL_PutAudioStreamData(sStream, kSilence, sizeof(kSilence));
++            queued = sizeof(kSilence);
++        }
++        if (queued < QUEUE_MAX) {
++            SDL_PutAudioStreamData(sStream, chunk, count * 4);
++        }
++        AdjustRate(queued);
++    }
++}
++
++// por-mister: the mixer on the second core. The game's thread hands over a job for each stretch of output: the
++// registers of the channels that play and a copy of the very bytes of their data the stretch takes, so that neither a
++// later register write nor the game's refilling a stream's buffer can change it. It never waits for the mixing: all
++// that it reads back is whether a channel still plays, which follows from the timer, the length and the count of
++// frames (sPlaces), without the sound itself. What depends on the mixed sound (capture, the output selector) or has no
++// data in one place is mixed on the game's thread as before, after the jobs before it. On the MiSTer unless
++// NITROSDK_PC_SOUND_THREAD=0; elsewhere only with 1
++#define JOB_COUNT 16u
++#define JOB_DATA 0x8000u
++
++typedef struct Part {
++    int ch;
++    bool start;
++    uint32_t cnt, period, length, loopStart;
++    const uint8_t *base, *wrapped; // so that a position's offset in the data leads to its copy
++    Channel state;                 // of a channel just started
++} Part;
++
++typedef struct Job {
++    int count, parts;
++    uint32_t soundcnt;
++    uint64_t first;
++    Part part[CHANNEL_COUNT];
++    uint8_t data[JOB_DATA];
++} Job;
++
++static Job sJobs[JOB_COUNT];
++static uint32_t sPosted;
++static _Atomic uint32_t sDone;
++static SDL_Semaphore *sJobReady; // counts the jobs posted, so that none is missed
++
++static void RunJob(const Job *job) {
++    static const int kShifts[4] = {0, 1, 2, 4};
++    static int32_t left[CHUNK_FRAMES], right[CHUNK_FRAMES];
++    static int16_t chunk[CHUNK_FRAMES * 2], streamed[CHUNK_FRAMES * 2];
++    SDL_memset(left, 0, sizeof(left[0]) * (size_t)job->count);
++    SDL_memset(right, 0, sizeof(right[0]) * (size_t)job->count);
++    for (int n = 0; n < job->parts; n++) {
++        const Part *part = &job->part[n];
++        const int ch = part->ch;
++        const uint32_t cnt = part->cnt, period = part->period;
++        const double reciprocal = 1.0 / (double)period;
++        const int32_t volume = (int32_t)CNT_VOLUME(cnt), pan = (int32_t)CNT_PAN(cnt);
++        const int shift = kShifts[CNT_SHIFT(cnt)];
++        const bool mixed = !(ch == 1 && (job->soundcnt & SOUNDCNT_CH1_UNMIXED)) &&
++                           !(ch == 3 && (job->soundcnt & SOUNDCNT_CH3_UNMIXED));
++        Channel *channel = &sChannels[ch];
++        if (part->start) {
++            *channel = part->state;
++        }
++        if (CNT_FORMAT(cnt) != FORMAT_PSG) {
++            MixChannelFast(channel, cnt, CNT_FORMAT(cnt), part->base, part->wrapped, period, reciprocal, part->length,
++                           part->loopStart, volume, pan, shift, mixed, job->count, left, right);
++            continue;
++        }
++        for (int i = 0; i < job->count; i++) {
++            channel->phase += CHANNEL_CLOCK;
++            while (channel->phase >= period) {
++                channel->phase -= period;
++                Step(ch, channel, cnt, part->length, part->loopStart); // a square wave or noise never ends
++            }
++            if (mixed) {
++                int32_t value = (channel->sample * volume >> 7) >> shift;
++                left[i] += value * (128 - pan) >> 7;
++                right[i] += value * pan >> 7;
++            }
++        }
++    }
++    MasterBlock(chunk, streamed, job->count, job->soundcnt, left, right);
++    Output(chunk, streamed, job->count, job->first);
++}
++
++#if defined(DOS_MISTER)
++void dos_nsp_mister_second_core(const char *what, int nice);
++#endif
++
++static int SDLCALL MixerThread(void *unused) {
++    (void)unused;
++#if defined(DOS_MISTER)
++    dos_nsp_mister_second_core("sound", -15); // above the drawing: short, and the output must not run dry
++#endif
++    for (;;) {
++        SDL_WaitSemaphore(sJobReady);
++        const uint32_t done = atomic_load_explicit(&sDone, memory_order_relaxed);
++        RunJob(&sJobs[done % JOB_COUNT]);
++        atomic_store_explicit(&sDone, done + 1, memory_order_release);
++    }
++    return 0;
++}
++
++// Until at most left jobs are to be done
++static void WaitMixer(uint32_t left) {
++    uint64_t waited = 0;
++    while (sPosted - atomic_load_explicit(&sDone, memory_order_acquire) > left) {
++        SDL_DelayNS(50000);
++        if (++waited == 2000) {
++            SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO, "Waited 100 ms for the sound thread, job %u of %u", atomic_load(&sDone),
++                        sPosted);
++        }
++    }
++}
++
++static void DrainMixer(void) {
++    if (sThreaded) {
++        WaitMixer(0);
++    }
++}
++
++static void StartMixerThread(void) {
++    const char *want = SDL_getenv("NITROSDK_PC_SOUND_THREAD");
++#if defined(DOS_MISTER)
++    const bool byDefault = sMister;
++#else
++    const bool byDefault = false;
++#endif
++    if (want != NULL ? SDL_strcmp(want, "1") != 0 : !byDefault) {
++        return;
++    }
++    sJobReady = SDL_CreateSemaphore(0);
++    SDL_Thread *thread = sJobReady != NULL ? SDL_CreateThread(MixerThread, "sound", NULL) : NULL;
++    if (thread == NULL) {
++        SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO, "No sound thread (%s): the game's thread mixes", SDL_GetError());
++        return;
++    }
++    SDL_DetachThread(thread);
++    sThreaded = true;
++    SDL_Log("The sound is mixed on a thread of its own");
++}
++
++// Copies the data of the samples from first to last into the job, and gives where position 0's data would then lie.
++// NULL when the job has no room
++static const uint8_t *CopySamples(Job *job, uint32_t *used, const uint8_t *data, uint32_t format, uint32_t first,
++                                  uint32_t last) {
++    const uint32_t from = format == FORMAT_PCM8 ? first : format == FORMAT_PCM16 ? first * 2 : 4 + first / 2;
++    const uint32_t to = format == FORMAT_PCM8 ? last : format == FORMAT_PCM16 ? last * 2 + 1 : 4 + last / 2;
++    const uint32_t size = to - from + 1;
++    if (size > JOB_DATA - *used) {
++        return NULL;
++    }
++    uint8_t *copy = job->data + *used;
++    SDL_memcpy(copy, data + from, size);
++    *used += size;
++    return (const uint8_t *)((uintptr_t)copy - from);
++}
++
++// Hands count frames over. False, with nothing changed, where the game's thread has to mix them
++static bool PostJob(int count) {
++    const uint32_t soundcnt = Reg16(REG_SOUNDCNT);
++    if (((sRegs[REG_SNDCAPCNT(0)] | sRegs[REG_SNDCAPCNT(1)]) & CAPCNT_BUSY) || SOUNDCNT_LEFT(soundcnt) != 0 ||
++        SOUNDCNT_RIGHT(soundcnt) != 0) {
++        return false;
++    }
++    WaitMixer(JOB_COUNT - 1);
++    Job *job = &sJobs[sPosted % JOB_COUNT];
++    Place places[CHANNEL_COUNT];
++    uint32_t used = 0, ended = 0, playing = 0;
++    job->count = count;
++    job->parts = 0;
++    job->soundcnt = soundcnt;
++    job->first = sMixedFrames;
++    for (int ch = 0; ch < CHANNEL_COUNT; ch++) {
++        const uint32_t cnt = Reg32(ChannelReg(ch, 0)), format = CNT_FORMAT(cnt);
++        if (!(cnt & CNT_BUSY)) {
++            continue;
++        }
++        Part *part = &job->part[job->parts++];
++        part->ch = ch;
++        part->cnt = cnt;
++        part->period = (0x10000u - Reg16(ChannelReg(ch, 8))) * OUTPUT_RATE;
++        part->base = part->wrapped = NULL;
++        Lengths(ch, cnt, &part->length, &part->loopStart);
++        const uint32_t length = part->length, loopStart = part->loopStart, at = sPlaces[ch].position;
++        const uint64_t clocks = sPlaces[ch].phase + (uint64_t)count * CHANNEL_CLOCK;
++        const uint32_t steps = (uint32_t)(clocks / part->period);
++        const uint64_t to = (uint64_t)at + steps;
++        places[ch].phase = clocks % part->period;
++        places[ch].position = (uint32_t)to;
++        playing |= 1u << ch;
++        if (format != FORMAT_PSG) {
++            if (length == 0 || loopStart >= length) {
++                return false;
++            }
++            const uint32_t bytes = format == FORMAT_PCM8    ? length
++                                   : format == FORMAT_PCM16 ? length * 2
++                                                            : 4 + (length + 1) / 2;
++            const uint8_t *data = Data(ch, 0, bytes);
++            if (data == NULL) {
++                return false;
++            }
++            if (steps > 0 && at + 1 < length) {
++                part->base = CopySamples(job, &used, data, format, at + 1, (uint32_t)SDL_min(to, (uint64_t)length - 1));
++                if (part->base == NULL) {
++                    return false;
++                }
++            }
++            if (steps > 0 && to >= length) {
++                if (CNT_REPEAT(cnt) == REPEAT_ONE_SHOT) {
++                    ended |= 1u << ch;
++                } else {
++                    const uint32_t span = length - loopStart;
++                    // The steps from the first at the loop's start
++                    const uint32_t beyond = at < length ? (uint32_t)(to - length) : steps - 1;
++                    places[ch].position = loopStart + beyond % span;
++                    part->wrapped = CopySamples(job, &used, data, format, loopStart,
++                                                loopStart + SDL_min(beyond, span - 1));
++                    if (part->wrapped == NULL) {
++                        return false;
++                    }
++                }
++            }
++        }
++        part->start = (sStarted >> ch) & 1;
++        if (part->start) {
++            part->state = sStartState[ch];
++        }
++    }
++    for (int ch = 0; ch < CHANNEL_COUNT; ch++) {
++        if (playing & (1u << ch)) {
++            sPlaces[ch] = places[ch];
++        }
++        if (ended & (1u << ch)) {
++            Stop(ch);
++        }
++    }
++    sStarted &= ~playing;
++    sPosted++;
++    SDL_SignalSemaphore(sJobReady);
++    return true;
++}
++
++// The game's thread takes the channels over from the sound thread, to mix by itself, and gives them back
++static void TakeChannels(void) {
++    static bool reported;
++    if (!reported) {
++        reported = true;
++        SDL_Log("Some of the sound is mixed on the game's thread (capture, the output selector, or data out of reach)");
++    }
++    DrainMixer();
++    for (int ch = 0; ch < CHANNEL_COUNT; ch++) {
++        if (sStarted & (1u << ch)) {
++            sChannels[ch] = sStartState[ch];
++        }
++    }
++    sStarted = 0;
++}
++
++static void GiveChannels(void) {
++    for (int ch = 0; ch < CHANNEL_COUNT; ch++) {
++        sPlaces[ch] = (Place){sChannels[ch].position, sChannels[ch].phase};
++    }
++}
++
  void pc_sound_advance(uint64_t ns) {
 +    if (ns * OUTPUT_RATE < (sMixedFrames + 1) * 1000000000ULL) {
 +        return; // no frame is due, found without a division
@@ -2768,22 +3112,61 @@ index cbf81bb..c427790 100644
      while (sMixedFrames < frames) {
          int count = (int)SDL_min(frames - sMixedFrames, (uint64_t)CHUNK_FRAMES);
 -        for (int i = 0; i < count; i++) {
-+        for (int i = MixBlock(chunk, streamed, count) ? count : 0; i < count; i++) {
-             MixFrame(&chunk[i * 2], &streamed[i * 2]);
-         }
-         pc_stream_audio(streamed, count, sMixedFrames);
-@@ -419,6 +662,11 @@ void pc_sound_advance(uint64_t ns) {
-                 SDL_FlushIO(sDump);
+-            MixFrame(&chunk[i * 2], &streamed[i * 2]);
+-        }
+-        pc_stream_audio(streamed, count, sMixedFrames);
+-        sMixedFrames += (uint64_t)count;
+-        if (sDump != NULL) {
+-            SDL_WriteIO(sDump, chunk, (size_t)count * 4);
+-            // Flushing reaches the disk, which is too slow to do for every chunk without holding the game up
+-            if (sMixedFrames / OUTPUT_RATE != (sMixedFrames - (uint64_t)count) / OUTPUT_RATE) {
+-                SDL_FlushIO(sDump);
++        if (sThreaded) {
++            if (PostJob(count)) {
++                sMixedFrames += (uint64_t)count;
++                continue;
              }
++            TakeChannels();
          }
-+#if defined(DOS_MISTER)
-+        if (sMister) {
-+            dos_nsp_mister_audio(chunk, count);
+-        if (sStream != NULL) {
+-            int queued = SDL_GetAudioStreamQueued(sStream);
+-            // Run dry, at the start or after the game fell behind, the queue is filled to its target with silence, so
+-            // that the output after has room to arrive late
+-            if (queued == 0) {
+-                static const int16_t kSilence[QUEUE_TARGET / 2];
+-                SDL_PutAudioStreamData(sStream, kSilence, sizeof(kSilence));
+-                queued = sizeof(kSilence);
+-            }
+-            if (queued < QUEUE_MAX) {
+-                SDL_PutAudioStreamData(sStream, chunk, count * 4);
+-            }
+-            AdjustRate(queued);
++        for (int i = MixBlock(chunk, streamed, count) ? count : 0; i < count; i++) {
++            MixFrame(&chunk[i * 2], &streamed[i * 2]);
 +        }
-+#endif
-         if (sStream != NULL) {
-             int queued = SDL_GetAudioStreamQueued(sStream);
-             // Run dry, at the start or after the game fell behind, the queue is filled to its target with silence, so
++        if (sThreaded) {
++            GiveChannels();
+         }
++        Output(chunk, streamed, count, sMixedFrames);
++        sMixedFrames += (uint64_t)count;
+     }
+ }
+ 
+@@ -458,7 +1001,13 @@ void pc_sound_write(uint32_t addr, uint32_t value, int size) {
+         sSources[ch] = 0;
+     }
+     if (channelCnt && !wasBusy && (Reg32(ChannelReg(ch, 0)) & CNT_BUSY)) {
+-        Start(ch);
++        if (sThreaded) {
++            Start(ch, &sStartState[ch]);
++            sStarted |= 1u << ch;
++            sPlaces[ch] = (Place){0};
++        } else {
++            Start(ch, &sChannels[ch]);
++        }
+     }
+     for (int unit = 0; unit < 2; unit++) {
+         if (!(wasCapturing[unit] & CAPCNT_BUSY) && (sRegs[REG_SNDCAPCNT(unit)] & CAPCNT_BUSY)) {
 diff --git a/host/stream.c b/host/stream.c
 index f1d326c..896d204 100644
 --- a/host/stream.c
