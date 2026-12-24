@@ -142,14 +142,18 @@ elif [ "$SECS" = tour ]; then
   done
   F=70; while [ $F -le 3600 ]; do PRESSES="$PRESSES,$F:B*12"; F=$((F + 45)); done
   F=65; while [ $F -le 3600 ]; do PRESSES="$PRESSES,$F:Y"; F=$((F + 20)); done
+  # Each place's frame times and a profile of its minute from frame 300 go next to the log, numbered
+  PROFILE="$HERE/lib/libpcprof.so"
   I=0
   for ROOM in $ROOMS; do
     I=$((I + 1))
     cp "$SAVE" "$WORK/tour.sav"
+    rm -f "$WORK/profile"
     LINES_SHOWN=2 run "tour $I: room $ROOM" 90 NITROSDK_PC_FIXED_TIME=12:00 NITROSDK_PC_EXIT_FRAME=3660 \
       XDG_CONFIG_HOME="$WORK" XDG_STATE_HOME="$WORK" NITROSDK_PC_AUTOPRESS="${PRESSES#,}" POR_TEST_ROOM="$ROOM" \
-      DOS_FRAME_LOG="$WORK/frames"
+      DOS_FRAME_LOG="$WORK/frames" DOS_PROFILE_FROM=300 PCPROF_OUT="$WORK/profile"
     [ -f "$WORK/frames" ] && mv "$WORK/frames" "$HERE/${NAME%.log}-$I.frames"
+    [ -f "$WORK/profile" ] && mv "$WORK/profile" "$HERE/${NAME%.log}-$I.profile"
   done
   # Each place's frames a second and the game's CPU time, from its speed lines after the first
   echo "== tour: frames a second (lowest of its 5 s lines), CPU ms a frame (highest), per place" | tee -a "$LOG"

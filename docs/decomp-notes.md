@@ -232,3 +232,10 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
 - **HP in a test room:** at 0x0211216C, halfwords HP, max HP, MP, max MP (128, 128, 80, 80 in a new game; 0, 128, 5,
   80 in a test room), found by RAM dumps against the HUD. In a test room the module makes HP and MP their maximums at
   every vblank (`pc_debug_vblank`). On the PC all ten places now play their minute through, the bosses fighting.
+- **Second tour** (`por-20261223-231138`, the character can't die): by place 57.5–60.0 fps, lowest five seconds 56.4
+  (City of Haze 1:0:10), 56.5 (Death 0:7:2), 56.7 (Dullahan 1:2:11). In the City of Haze room the game's thread is
+  16.1 ms a frame at the median (90% 16.9, max 19.7); 78 of its 86 late frames are the game's.
+- **The sprite quad writes the ports directly:** the host puts `pc_gpu3d_port_write` and `pc_dma_run_pending` at
+  0x01FF1FB8 (`nsp_mister.c`), and `por_sprite_quad` calls them, as the game's stores do through gx_ports.c, instead of
+  `pc_hw_reg`'s storage slot and its flush. Same GPU sums and sound over the 17,600 frames. In the City of Haze room
+  under qemu the register path went from 8.4% to 5.4% of the samples. The tour now keeps a profile of each place.

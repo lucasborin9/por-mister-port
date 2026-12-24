@@ -22,7 +22,7 @@
 #define GAME_MAIN 0x02000c3cu     // the game's NitroMain
 
 #define JUMP_PAGE 0x01ff0000u
-#define JUMP_PAGE_SIZE 0x1fc0u // then the test room setting (SETTING_TEST_ROOM); the page from 0x2000 is the host's (port/nsp_mister/gx_ports.c)
+#define JUMP_PAGE_SIZE 0x1fb8u // then the host's port writer (HOST_PORT_WRITE) and the test room setting (SETTING_TEST_ROOM); the page from 0x2000 is the host's (port/nsp_mister/gx_ports.c)
 #define JUMP_SLOT 8u
 static unsigned int sNextSlot = JUMP_PAGE; // the jump page's first free slot, after the patches'
 
@@ -358,6 +358,11 @@ static void PatchStreamPace(void) {
 #define SPRITE_QUAD 0x0200370Cu
 #define REG32(addr) (*(volatile unsigned int *)pc_hw_reg(addr))
 void *pc_hw_reg(PcAddress addr); // the SDK layer's (sdk/host.c)
+// The host's 3D port writer and DMA catch-up, as the game's stores reach them (port/nsp_mister/nsp_mister.c puts them
+// here), without the register path's storage slot and its flush: 8.4 % of the samples down to 5.4 % under qemu
+#define HOST_PORT_WRITE 0x01FF1FB8u
+typedef void (*PortWrite)(PcAddress addr, unsigned int word);
+#define PORT(addr, word) (write != 0 ? write((addr), (word)) : (void)(REG32(addr) = (word)))
 
 static inline unsigned int Low16(int v) {
     return (unsigned int)v & 0xffffu;
@@ -386,17 +391,22 @@ void por_sprite_quad(int x, int y, unsigned int attr) {
     const unsigned int texcoord[4] = {S0 | T0 << 16, S0 | T1 << 16, S1 | T1 << 16, S1 | T0 << 16};
     const unsigned int xy[4] = {left | top << 16, left | bottom << 16, right | bottom << 16, right | top << 16};
 
-    REG32(0x04000500u) = 1; // BEGIN_VTXS: quads
+    const PortWrite write = *(PortWrite volatile *)(PcAddress)HOST_PORT_WRITE;
+    if (write != 0) {
+        // A transfer to the FIFO started before the quad comes before it; none starts during it
+        (*(void (*volatile *)(void))(PcAddress)(HOST_PORT_WRITE + 4u))();
+    }
+    PORT(0x04000500u, 1); // BEGIN_VTXS: quads
     for (int i = 0; i < 4; i++) {
-        REG32(0x04000488u) = texcoord[i];
-        REG32(0x04000484u) = 0x1ff00000u; // NORMAL: (0, 0, -1)
+        PORT(0x04000488u, texcoord[i]);
+        PORT(0x04000484u, 0x1ff00000u); // NORMAL: (0, 0, -1)
         // COLOR: the game's current sprite color, read again for each vertex as the game's code does
         unsigned int base = *(volatile unsigned int *)(PcAddress)0x020CA580u;
-        REG32(0x04000480u) = *(volatile unsigned short *)(PcAddress)(base + 0x562Cu);
-        REG32(0x0400048Cu) = xy[i]; // VTX_16: x, y
-        REG32(0x0400048Cu) = 0;     // z
+        PORT(0x04000480u, *(volatile unsigned short *)(PcAddress)(base + 0x562Cu));
+        PORT(0x0400048Cu, xy[i]); // VTX_16: x, y
+        PORT(0x0400048Cu, 0);     // z
     }
-    REG32(0x04000504u) = 0; // END_VTXS
+    PORT(0x04000504u, 0); // END_VTXS
 }
 
 // A test mode that starts the game in a chosen room, for speed runs over the whole game (run_por.sh tour), as DoS's

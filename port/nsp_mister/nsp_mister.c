@@ -36,6 +36,10 @@
 #define DOS_JUMP_PAGE 0x01ff0000u
 #define DOS_JUMP_PAGE_SIZE 0x8000u
 #define POR_SETTING_TEST_ROOM 0x01ff1fc0u // 64 bytes, as por_boot.c reads them
+#define POR_HOST_PORT_WRITE 0x01ff1fb8u   // the 3D port writer and the DMA catch-up, for por_boot.c's sprite quad
+
+void pc_gpu3d_port_write(uintptr_t addr, uint32_t word);
+void pc_dma_run_pending(void);
 
 __attribute__((constructor)) static void MapJumpPage(void) {
     void *want = (void *)(uintptr_t)DOS_JUMP_PAGE;
@@ -50,6 +54,9 @@ __attribute__((constructor)) static void MapJumpPage(void) {
     }
     // por-mister: the module's libc has no environment, so its test room (POR_TEST_ROOM, por_boot.c) is handed over
     // here, at the end of the module's part of the page, which its jump slots don't reach
+    // por-mister: the sprite quad of por_boot.c writes the 3D ports as the game's own stores do through gx_ports.c
+    ((uintptr_t *)(uintptr_t)POR_HOST_PORT_WRITE)[0] = (uintptr_t)pc_gpu3d_port_write;
+    ((uintptr_t *)(uintptr_t)POR_HOST_PORT_WRITE)[1] = (uintptr_t)pc_dma_run_pending;
     const char *testRoom = getenv("POR_TEST_ROOM");
     if (testRoom != NULL) {
         snprintf((char *)(uintptr_t)POR_SETTING_TEST_ROOM, 64, "%s", testRoom);
