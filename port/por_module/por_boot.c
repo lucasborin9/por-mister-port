@@ -412,6 +412,193 @@ void por_sprite_quad(int x, int y, unsigned int attr) {
     PORT(0x04000504u, 0); // END_VTXS
 }
 
+// The strip drawer (func_02067940, its one caller draws the castle's 3D towers and their like): two halves of 32 quads,
+// each POLYGON_ATTR, BEGIN_VTXS, four times TEXCOORD, COLOR (func_0202BFE0) and VTX_16, END_VTXS. In the keep's
+// stairway some 440 quads a frame, 7,100 of the frame's 11,500 stores to the ports, each through a stub of the host's.
+// The same words, worked out as the game's code does, step for step, now go straight to the host's port writer.
+// Modes (arg5 >> 1) other than 0, 1 and 2, which leave three of the game's registers as they were, run the game's code
+#define STRIP_DRAW 0x02067940u
+#define SET_COLOR 0x0200FF48u // func_0200FF48: the sprite color from three bytes, into base + 0x562C
+
+static unsigned int sStripTrampoline;
+static unsigned int sStripQuads;
+
+static inline int S16(int v) {
+    return (int)((unsigned int)v << 16) >> 16;
+}
+// The game's x / 32, cut towards 0
+static inline int Div32(int v) {
+    return (int)((unsigned int)v + ((unsigned int)(v >> 4) >> 27)) >> 5;
+}
+// The same, as the 16 bits the game keeps of it
+static inline int Div32S16(int v) {
+    return (int)(((unsigned int)v + ((unsigned int)(v >> 4) >> 27)) << 11) >> 16;
+}
+// 20.12 to the 12.4 that TEXCOORD and VTX_16 take, as 16 bits
+static inline unsigned int Mid16(int v) {
+    return (unsigned int)((int)((unsigned int)v << 8) >> 16) & 0xffffu;
+}
+
+int por_strip_draw(unsigned char *obj, unsigned char *p, int a2, int a3, int arg5, int arg6) {
+    const int mode = arg5 >> 1;
+    if (mode < 0 || mode > 2 || sStripTrampoline == 0) {
+        static int reported;
+        if (!reported) {
+            reported = 1;
+            pc_host->log("por: the strip drawer in a mode of its own; the game's code draws it");
+        }
+        return ((int (*)(unsigned char *, unsigned char *, int, int, int, int))(PcAddress)sStripTrampoline)(
+            obj, p, a2, a3, arg5, arg6);
+    }
+    const PortWrite write = *(PortWrite volatile *)(PcAddress)HOST_PORT_WRITE;
+    if (write != 0) {
+        (*(void (*volatile *)(void))(PcAddress)(HOST_PORT_WRITE + 4u))();
+    }
+    void (*const setColor)(const signed char *) = (void (*)(const signed char *))(PcAddress)SET_COLOR;
+    volatile unsigned short *const p16 = (volatile unsigned short *)p;
+    volatile short *const ps16 = (volatile short *)p;
+    const unsigned int flags = *(volatile unsigned int *)(obj + 0x74);
+    const int halfW = (int)p16[4] >> 1, halfH = (int)p16[5] >> 1;
+    const int zs = (flags & 0x200u) ? 0 : S16(a2 * -6);
+    const unsigned int z = (unsigned int)zs & 0xffffu;
+    volatile int *const table = *(volatile int *volatile *)(obj + 0x158);
+    const int alphaStep = Div32((int)((unsigned int)arg6 << 12));
+    const int odd = arg5 & 1;
+    int r6, r7, r8;
+    if (mode == 0) {
+        r7 = 0x1f, r8 = 0x1d, r6 = 0x1f;
+    } else if (mode == 1) {
+        r8 = 0x1f, r7 = 0x1c, r6 = 0x1f;
+    } else {
+        r8 = 0x1f, r6 = 0x1c, r7 = 0x1f;
+    }
+    int x34 = 0, x38 = 0, x3c = 0, r11 = 0;
+    for (int h = 0; h < 2; h++) {
+        sStripQuads += 32;
+        const int p6 = (int)((unsigned int)(int)ps16[3] << 12);
+        int s10 = (int)((unsigned int)(int)ps16[2] << 12);
+        const int span = (int)((unsigned int)p16[5] << 12); // ((p6 + p0a) << 12) - (p6 << 12)
+        const int w = p16[4];
+        const int baseX = (int)*(volatile short *)(obj + 0xa0) + ps16[0];
+        if (h == 0) {
+            const int r2 = S16(halfW + baseX - 0x40);
+            r11 = S16(halfW + r2);
+            x34 = S16(r2 - w * 4);
+            x38 = S16(r2 - w);
+            x3c = r11;
+        } else {
+            const int r2 = S16(halfW + baseX + 0x40);
+            const int r9 = S16(r2 - halfW);
+            x3c = S16(r2 + w * 4);
+            x34 = r9;
+            x38 = r9;
+        }
+        const int baseY = (int)*(volatile short *)(obj + 0xa2) + ps16[1];
+        const int ip = S16(halfH + baseY - (odd ? 0x20 : 0x60));
+        int s0c;
+        if (*(volatile unsigned int *)(obj + 0x74) & 0x80u) {
+            s0c = s10 + (int)((unsigned int)w << 12);
+        } else {
+            s0c = s10;
+            s10 = s10 + (int)((unsigned int)w << 12);
+        }
+        const int top = S16(ip - halfH);
+        const int height = S16(ip + halfH) - top;
+        const int tStep = Div32(span);
+        int y40 = top;
+        const int yStep = Div32S16(height);
+        int y44 = S16(y40 + yStep);
+        const int xStep = Div32S16(halfW + w * 3);
+        int rowTop = p6, rowBottom = p6 + tStep;
+        if (h != 0) {
+            r11 = S16(x3c - xStep);
+        } else {
+            x38 = S16(x34 + xStep);
+        }
+        const int scale = a3 * table[arg5];
+        if (p6 + scale >= 0x780000) {
+            table[arg5] = 1;
+        }
+        for (int i = 0; i < 32; i++) {
+            int alpha = (alphaStep * (32 - i)) >> 12;
+            if (alpha < 1) {
+                alpha = 1;
+            }
+            const unsigned int t0 = Mid16(rowTop + scale);
+            const unsigned int attr = (unsigned int)obj[0x71] | (unsigned int)*(volatile unsigned short *)(obj + 0x8c) << 4 |
+                                      0xc0u;
+            PORT(0x040004A4u, (unsigned int)*(volatile unsigned short *)(obj + 0x8e) | attr |
+                                  (unsigned int)obj[0x20] << 24 | (unsigned int)alpha << 16);
+            PORT(0x04000500u, 1);
+            const signed char rgb[4] = {(signed char)r8, (signed char)r7, (signed char)r6, 0};
+            const unsigned int y40u = (unsigned int)y40 & 0xffffu, y44u = (unsigned int)y44 & 0xffffu;
+            const unsigned int t1 = Mid16(rowBottom + scale);
+#define STRIP_COLOR()                                                                                                  \
+    do {                                                                                                               \
+        setColor(rgb);                                                                                                 \
+        unsigned int base = *(volatile unsigned int *)(PcAddress)0x020CA580u;                                          \
+        PORT(0x04000480u, *(volatile unsigned short *)(PcAddress)(base + 0x562Cu));                                    \
+    } while (0)
+            PORT(0x04000488u, Mid16(s0c + table[i + 12]) | t0 << 16);
+            STRIP_COLOR();
+            PORT(0x0400048Cu, ((unsigned int)x34 & 0xffffu) | y40u << 16);
+            PORT(0x0400048Cu, z);
+            PORT(0x04000488u, Mid16(s0c + table[i + 13]) | t1 << 16);
+            STRIP_COLOR();
+            PORT(0x0400048Cu, ((unsigned int)x38 & 0xffffu) | y44u << 16);
+            PORT(0x0400048Cu, z);
+            PORT(0x04000488u, Mid16(s10 + table[i + 13]) | t1 << 16);
+            STRIP_COLOR();
+            PORT(0x0400048Cu, ((unsigned int)r11 & 0xffffu) | y44u << 16);
+            PORT(0x0400048Cu, z);
+            PORT(0x04000488u, Mid16(s10 + table[i + 12]) | t0 << 16);
+            STRIP_COLOR();
+#undef STRIP_COLOR
+            PORT(0x0400048Cu, ((unsigned int)x3c & 0xffffu) | y40u << 16);
+            if (h != 0) {
+                x3c = r11;
+            }
+            PORT(0x0400048Cu, z);
+            PORT(0x04000504u, 0);
+            rowTop = rowBottom;
+            rowBottom += tStep;
+            y40 = y44;
+            y44 = S16(y44 + yStep);
+            if (h != 0) {
+                r11 = S16(r11 - xStep);
+            } else {
+                x34 = x38;
+                x38 = S16(x38 + xStep);
+            }
+        }
+    }
+    return 2;
+}
+
+static void PatchStripDraw(void) {
+    volatile unsigned int *code = (volatile unsigned int *)(PcAddress)STRIP_DRAW;
+    if (code[0] != 0xE92D4FF0u || code[1] != 0xE24DD084u || code[2] != 0xE58D0000u ||
+        sNextSlot + 2u * JUMP_SLOT > JUMP_PAGE + JUMP_PAGE_SIZE) {
+        char line[128];
+        snprintf(line, sizeof line, "por: the strip drawer's code isn't as expected (%08x %08x %08x); left as it is",
+                 code[0], code[1], code[2]);
+        pc_host->log(line);
+        return;
+    }
+    // The game's code from its third instruction, for the modes the module leaves to it
+    volatile unsigned int *t = (volatile unsigned int *)(PcAddress)sNextSlot;
+    t[0] = code[0];
+    t[1] = code[1];
+    t[2] = 0xe51ff004u; // ldr pc, [pc, #-4]
+    t[3] = STRIP_DRAW + 8u;
+    por_clear_code_cache(sNextSlot, sNextSlot + 2u * JUMP_SLOT);
+    sStripTrampoline = sNextSlot;
+    sNextSlot += 2u * JUMP_SLOT;
+    code[0] = 0xe51ff004u;
+    code[1] = (unsigned int)(PcAddress)por_strip_draw;
+    por_clear_code_cache(STRIP_DRAW, STRIP_DRAW + 8u);
+}
+
 // A test mode that starts the game in a chosen room, for speed runs over the whole game (run_por.sh tour), as DoS's
 // port had. POR_TEST_ROOM=<area>:<sector>:<room>[:<x>:<y>[:<save slot>]], in decimal, x and y in pixels (default 128,
 // 96, as DSVEdit's), the save slot default 0. It does what DSVEdit's room test does (LagoLunatic/DSVEdit,
@@ -600,6 +787,7 @@ void NitroMain(void) {
     PatchLoader();
     PatchStreamPace();
     PatchSpriteQuad();
+    PatchStripDraw();
     ReadTestRoom();
     por_clear_code_cache(0x01ff8000u, 0x02000000u);
     por_clear_code_cache(0x02000000u, 0x02400000u);

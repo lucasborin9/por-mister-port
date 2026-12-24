@@ -366,3 +366,10 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   pc_gpu3d_emit 4.8 %, Fetch 3.9 %, Vertex 3.4 %. Game CPU 16.6 ms median, 17.9 at 90 %.
 - The mixer: a channel's block whose data lies in one place is now mixed by one loop over locals for each format
   (Step, Fetch and SampleBlock written out, no call per sample). Picture and sound byte-identical in all three checks.
+- The keep's stairway's port stores, counted on the PC: 11,500 a frame through the stubs, 3,800 by DMA. 7,100 of the
+  stubs' come from one function, func_02067940, the strip drawer (two halves of 32 quads, each POLYGON_ATTR,
+  BEGIN_VTXS, four times TEXCOORD, COLOR by func_0202BFE0 and VTX_16, END_VTXS), ~440 quads a frame; 1,770 more are
+  its COLOR stores in func_0202BFE0. The module now draws it (por_strip_draw, port/por_module/por_boot.c), worked out
+  as the game's code does, step for step, its words straight to the host's port writer; modes other than 0-2 run the
+  game's code through a trampoline. The stairway's picture and sound are byte-identical; ~0.6 ms a frame on the A9 by
+  the stubs' share of its profile.
