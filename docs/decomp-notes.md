@@ -409,5 +409,5 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   mean nothing.
 - On the MiSTer (af3ce6e): the stairway at 59.9 fps in four runs (lowest 5 s 59.2), its game CPU 13.4 ms median
   (15.5 before), none of its late frames the game's; all ten places 59.9-60, no hang in 13 runs.
-- Borders: the user's five DS frames replace the DS Lite one. In red, blue and lime a faint leftover (alpha 1-26) lay
-  over the screen's opening, where it would tint the game's picture: cleared in the copies in mister/native/borders.
+- Borders: the user's five DS frames replace the DS Lite one, as the user made and cleaned them. The opening
+  (x 64-575, y 48-431) has to be fully transparent, because the border is drawn over the game's picture.
