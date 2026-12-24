@@ -326,3 +326,7 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   box test). Left: ~15 waits a frame, ~140 words each, of ~30,000. Same sums and sound in the stairway, the portrait
   hall and the 17,600 frames. Under qemu the stairway's game thread 9.18 -> 8.13 ms (90 %: 11.2 -> 9.1).
   NITROSDK_PC_GPU3D_THREAD=0 carries the commands out at once, as before.
+- **The ring handed over every 64 words** (and whenever the game's thread waits for it), not at every command: each
+  handing over takes barriers (Submit was 8 % of the stairway under qemu). Same sums and sound; the stairway's game
+  thread 8.13 -> 7.91 ms under qemu. The ~15 waits a frame left are all GXSTAT reads with a stack command in the ring
+  (the display-list sender after a list with MTX_PUSH/POP), ~70 commands each: ~0.2 ms a frame on the A9.
