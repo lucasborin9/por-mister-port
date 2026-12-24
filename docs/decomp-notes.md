@@ -239,3 +239,12 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   0x01FF1FB8 (`nsp_mister.c`), and `por_sprite_quad` calls them, as the game's stores do through gx_ports.c, instead of
   `pc_hw_reg`'s storage slot and its flush. Same GPU sums and sound over the 17,600 frames. In the City of Haze room
   under qemu the register path went from 8.4% to 5.4% of the samples. The tour now keeps a profile of each place.
+- **M4, the movie:** `mv/vamp.vx`, the only VX file, is the opening movie. It plays by itself when the title screen is
+  left alone (from frame ~2,300 with a save, about 50 s, then the title again), and it draws right on the PC. Its
+  decoder runs from ITCM (func_01ffdb80, func_01ffd554, func_01ffd2ec are the top game functions). Under qemu the
+  game's thread is 3.5 ms a frame on average while it plays (max 12.1), against ~11 ms in play there, with no late
+  frames.
+- **M4, the title's menus:** RANKING shows the local records, without the network. SHOP MODE asks for a file first
+  ("You must create saved game data before using this mode"), and none of the PC test saves has one (the file select
+  says NEW GAME for every slot; the test room loads slot 0 even so). Its wireless and Wi-Fi paths need a save with a
+  game file.
