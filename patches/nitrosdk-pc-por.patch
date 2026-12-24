@@ -1,8 +1,16 @@
 diff --git a/host/crash.c b/host/crash.c
-index 5523ea7..51778a2 100644
+index 5523ea7..3fb1e56 100644
 --- a/host/crash.c
 +++ b/host/crash.c
-@@ -129,11 +129,35 @@ static void PrintBacktrace(void) {
+@@ -1,6 +1,7 @@
+ #define _GNU_SOURCE
+ 
+ #include "crash.h"
++#include "gpu3d.h"
+ 
+ #include "lcd.h"
+ #include "vram.h"
+@@ -129,11 +130,35 @@ static void PrintBacktrace(void) {
      }
  }
  
@@ -38,7 +46,7 @@ index 5523ea7..51778a2 100644
  #if defined(HAS_DIVIDE_BY_ZERO)
      if (signal == SIGFPE && info->si_code == FPE_INTDIV && DivideByZero(context)) {
          return;
-@@ -141,6 +165,50 @@ static void Report(int signal, siginfo_t *info, void *context) {
+@@ -141,24 +166,137 @@ static void Report(int signal, siginfo_t *info, void *context) {
  #endif
      fprintf(stderr, "Crashed with signal %d (%s) at address %p. Backtrace, as object+offset:\n", signal,
              strsignal(signal), info->si_addr);
@@ -88,8 +96,14 @@ index 5523ea7..51778a2 100644
 +#endif
      PrintBacktrace();
      pc_lcd_report(stderr);
++    // por-mister: the geometry thread's ring, and the profile so far if the profiler is loaded (tools/pcprof.c)
++    pc_gpu3d_report(stderr);
++    void (*flush)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "pcprof_flush");
++    if (flush != NULL) {
++        flush();
++    }
      _exit(128 + signal);
-@@ -148,15 +216,72 @@ static void Report(int signal, siginfo_t *info, void *context) {
+ }
  
  // SIGUSR1 asks the host to stop, as a playtest's watchdog does with a game that hangs or makes no progress. It is no
  // crash: the backtrace shows where the main thread, which runs the game, was when it was stopped
@@ -162,7 +176,15 @@ index 5523ea7..51778a2 100644
 +#endif
      PrintBacktrace();
      pc_lcd_report(stderr);
++    // por-mister: the geometry thread's ring, and the profile so far if the profiler is loaded (tools/pcprof.c)
++    pc_gpu3d_report(stderr);
++    void (*flush)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "pcprof_flush");
++    if (flush != NULL) {
++        flush();
++    }
      _exit(128 + signal);
+ }
+ 
 diff --git a/host/divider.c b/host/divider.c
 index c787427..fc6b15a 100644
 --- a/host/divider.c
@@ -478,7 +500,7 @@ index bff9b57..cd67e5b 100644
              DrawLine(&drawn, y, row, out);
          } else {
 diff --git a/host/gpu3d.c b/host/gpu3d.c
-index a4eb51e..9e2b2f9 100644
+index a4eb51e..7b44801 100644
 --- a/host/gpu3d.c
 +++ b/host/gpu3d.c
 @@ -1,4 +1,5 @@
@@ -795,7 +817,7 @@ index a4eb51e..9e2b2f9 100644
      switch (command) {
      case 0x10:
          sMatrixMode = p & 3;
-@@ -807,11 +932,196 @@ static void Execute(uint8_t command) {
+@@ -807,11 +932,202 @@ static void Execute(uint8_t command) {
      }
  }
  
@@ -955,6 +977,12 @@ index a4eb51e..9e2b2f9 100644
 +    }
 +}
 +
++void pc_gpu3d_report(FILE *out) {
++    fprintf(out, "Geometry: %s, written %u handed %u done %u, asleep %d, GXSTAT settles at %u\n",
++            sThreaded ? "threaded" : "at once", (unsigned)sWritten, (unsigned)atomic_load(&sHead),
++            (unsigned)atomic_load(&sTail), atomic_load(&sSleeping), (unsigned)sStatusAt);
++}
++
 +// Whether GXSTAT shows now what it will once the ring is done
 +static bool StatusSettled(void) {
 +    if (!sThreaded) {
@@ -994,7 +1022,7 @@ index a4eb51e..9e2b2f9 100644
          sParamCount = 0;
          sCommand = 0;
      }
-@@ -825,7 +1135,7 @@ static void NextPacked(void) {
+@@ -825,7 +1141,7 @@ static void NextPacked(void) {
          if (count == 0) {
              if (command != 0) {
                  sParamCount = 0;
@@ -1003,7 +1031,7 @@ index a4eb51e..9e2b2f9 100644
              }
              continue;
          }
-@@ -859,7 +1169,7 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
+@@ -859,7 +1175,7 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
      if (sParamCounts[command] <= 0) {
          if (sParamCounts[command] == 0) {
              sParamCount = 0;
@@ -1012,7 +1040,7 @@ index a4eb51e..9e2b2f9 100644
          }
          return;
      }
-@@ -870,6 +1180,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
+@@ -870,6 +1186,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
      Parameter(word);
  }
  
@@ -1030,7 +1058,7 @@ index a4eb51e..9e2b2f9 100644
  void pc_gpu3d_flush(void) {
      if (!sSlotPending) {
          return;
-@@ -882,14 +1203,16 @@ void pc_gpu3d_flush(void) {
+@@ -882,14 +1209,16 @@ void pc_gpu3d_flush(void) {
      }
  }
  
@@ -1052,7 +1080,7 @@ index a4eb51e..9e2b2f9 100644
      *REG_RAM_COUNT = (uint32_t)sGathering->count | (uint32_t)sVertexRamCount << 16;
      for (int i = 0; i < 16; i++) {
          REG_CLIPMTX_RESULT[i] = clip->m[i / 4][i % 4];
-@@ -933,7 +1256,13 @@ void *pc_gpu3d_register_access(uintptr_t addr) {
+@@ -933,7 +1262,13 @@ void *pc_gpu3d_register_access(uintptr_t addr) {
          return &sSlot;
      }
      if (addr >= STATUS_FIRST && addr < STATUS_END) {
@@ -1067,7 +1095,7 @@ index a4eb51e..9e2b2f9 100644
      }
      return NULL;
  }
-@@ -947,15 +1276,21 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
+@@ -947,15 +1282,21 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
          sSlotPending = false;
          return sSlotAddr;
      }
@@ -1089,7 +1117,7 @@ index a4eb51e..9e2b2f9 100644
      if (bank < 0 || bank > 3 || !pc_compose_capture_wide(bank)) {
          return false;
      }
-@@ -965,6 +1300,7 @@ bool pc_gpu3d_draw_wide_capture(int bank) {
+@@ -965,6 +1306,7 @@ bool pc_gpu3d_draw_wide_capture(int bank) {
  
  void pc_gpu3d_vblank(void) {
      pc_gpu3d_flush();
@@ -1097,7 +1125,7 @@ index a4eb51e..9e2b2f9 100644
      sVblanks++;
      if (!sSwapPending) {
          const Gpu3dPolygonList *again = pc_gpu3d_interp_idle();
-@@ -979,11 +1315,15 @@ void pc_gpu3d_vblank(void) {
+@@ -979,11 +1321,15 @@ void pc_gpu3d_vblank(void) {
      sGathering->manualSort = (sSwapParam & 1) != 0;
      sGathering->wBuffer = (sSwapParam & 2) != 0;
      Gpu3dPolygonList *done = sGathering;
@@ -1115,6 +1143,27 @@ index a4eb51e..9e2b2f9 100644
 +        sRenderer->render(swapped);
 +    }
  }
+diff --git a/host/gpu3d.h b/host/gpu3d.h
+index 340ba43..6a8157e 100644
+--- a/host/gpu3d.h
++++ b/host/gpu3d.h
+@@ -3,6 +3,7 @@
+ 
+ #include <stdbool.h>
+ #include <stdint.h>
++#include <stdio.h>
+ 
+ // The DS's 3D engine: the geometry engine, which takes commands through the geometry FIFO and the command ports, and
+ // the rendering engine, which draws the polygons it gathered once the game swaps buffers.
+@@ -13,6 +14,8 @@
+ // pc_gpu3d_resolve turns back into the register's address.
+ 
+ void pc_gpu3d_init(void);
++// por-mister: the geometry thread's ring, for a report
++void pc_gpu3d_report(FILE *out);
+ 
+ // The geometry engine and its command intake back to their state at power on, once the frame being rendered is done
+ void pc_gpu3d_reset(void);
 diff --git a/host/gpu3d_internal.h b/host/gpu3d_internal.h
 index 9c86e5c..c0f6804 100644
 --- a/host/gpu3d_internal.h

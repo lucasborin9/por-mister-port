@@ -78,6 +78,10 @@ __attribute__((constructor)) static void pcprof_start(void) {
     setitimer(ITIMER_PROF, &tv, NULL);
 }
 
+static void pcprof_stop(void);
+// por-mister: for a program stopped by a signal, whose destructors don't run: the samples written now
+void pcprof_flush(void) { pcprof_stop(); }
+
 __attribute__((destructor)) static void pcprof_stop(void) {
     struct itimerval off;
     memset(&off, 0, sizeof off);

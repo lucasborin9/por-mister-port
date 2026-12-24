@@ -11,6 +11,7 @@
 #include "mister_present.h"
 
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <pthread.h>
 #include <sched.h>
@@ -469,6 +470,12 @@ static void *WatchFrames(void *unused) {
         const unsigned int now = sPresented;
         still = now == seen ? still + 1 : 0;
         seen = now;
+        // A run that is profiled (tools/pcprof.c) starts its samples again 2 s into a hang, for the profile written
+        // at the stop to show where it hangs
+        if (still == 2 && dlsym(RTLD_DEFAULT, "pcprof_flush") != NULL) {
+            fprintf(stderr, "dos-mister: no new frame for 2 s; the profile starts again here\n");
+            kill(getpid(), SIGUSR2);
+        }
     }
     fprintf(stderr, "\ndos-mister: no new frame for %d s after frame %u, stopping. The threads:\n", HANG_SECONDS, seen);
     DIR *tasks = opendir("/proc/self/task");

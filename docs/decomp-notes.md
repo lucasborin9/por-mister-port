@@ -345,3 +345,12 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
     (sound.c);
   - a wait of over 100 ms for the geometry thread logs the ring's state and wakes the thread again.
   Same sums and sound in the checks. (A check run's first frames sometimes differ at the logos, with any build.)
+- **Seventh and eighth tours** (f1dbf60): the stairway hung again, after 206 frames, and with DOS_FAST_CLOCK=0 after
+  1,720: not the clock. No guard said anything. Each time: the game's thread running, caught in the sound's write
+  (non-blocking), the geometry thread asleep, the DS's clock still mid-frame, IE 0004000b with IF 00200002 (an hblank
+  interrupt waiting). The frames before are ordinary. The other places 59.8-60.0 fps; the stairway 50.9.
+  On the PC the stairway doesn't hang: the check runs (emur.sh) are on the fixed clock; on the real clock, six at a
+  time on two cores, it doesn't either (the sound driver falls 250 ms behind there now and then, from the cores being
+  shared, with the geometry thread or without).
+- **For the next hang:** 2 s into it the profile starts again (nsp_mister.c sends SIGUSR2 when pcprof is loaded), and
+  the stop writes it (crash.c calls pcprof_flush) with the geometry ring's state.
