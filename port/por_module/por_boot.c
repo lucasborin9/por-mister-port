@@ -431,6 +431,25 @@ int por_test_room_state(void) {
     return 0;
 }
 
+// In a test room the player can't die: the room's save is loaded without its HP being put in place (the HUD shows 0,
+// and the first hit ends the game), so at every vblank HP and MP are made their maximums. Found by RAM: 128, 128, 80,
+// 80 in a new game, the same words 0, 128, 5, 80 in a test room
+#define PLAYER_HP 0x0211216Cu // HP, max HP, MP, max MP, halfwords
+
+// The SDK layer's hook at each vblank interrupt (sdk/nitro/os/os_interrupt.c, weak there)
+void pc_debug_vblank(void) {
+    if (sTestArea < 0) {
+        return;
+    }
+    volatile unsigned short *stats = (volatile unsigned short *)(PcAddress)PLAYER_HP;
+    if (stats[1] != 0) {
+        stats[0] = stats[1];
+    }
+    if (stats[3] != 0) {
+        stats[2] = stats[3];
+    }
+}
+
 static int ParseInt(const char **s, int *out) {
     int v = 0, digits = 0;
     while (**s >= '0' && **s <= '9') {

@@ -224,3 +224,11 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   loads the room again, and part of the minute is the Game Over screen, so the summary gives each place's lowest five
   seconds as well as its average. `tools/por_rooms.py` lists the boss rooms (`tools/por_rooms.txt`) from the
   extracted ROM by DSVEdit's room layout. No HP address was found (DSVEdit has none for the player).
+- **Fifth MiSTer run** (fibers and the sprite quad): play in the castle grounds 59.9 fps, the game's thread 14.5 ms a
+  frame on average (16.1 before; 90% 15.6, max 18.3), 46 late frames in 3,700, 11 of them the game's. The first tour
+  (`por-20261223-224600`): 57.1–60.0 fps by place; the slowest, City of Haze (1:0:10), the game's thread 16.0 ms at
+  the median there. But the character died again and again in it: the test room's save is loaded without its HP put
+  in place (the HUD shows 0).
+- **HP in a test room:** at 0x0211216C, halfwords HP, max HP, MP, max MP (128, 128, 80, 80 in a new game; 0, 128, 5,
+  80 in a test room), found by RAM dumps against the HUD. In a test room the module makes HP and MP their maximums at
+  every vblank (`pc_debug_vblank`). On the PC all ten places now play their minute through, the bosses fighting.
