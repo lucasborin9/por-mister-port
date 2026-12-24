@@ -382,3 +382,12 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   interpolation. Picture and sound byte-identical.
 - The stairway check (cc.sh) varies between runs of the same build: its sound came out 1806ef7c... instead of
   348a838f... twice, and its picture sum once differed; a rerun gives the baselines.
+
+### The stairway on a 3DS, and the drawers' whole commands (2026-12-24)
+- On the user's 3DS (the cart, from a save made by the port in the keep's save room 0:10:3) the stairway runs smooth,
+  so the port's 59.2 fps there is the port's own. Its late frames are the game's thread at 16.5-19 ms; the 3D castle
+  in the background (~660 polygons, half of them the strip drawer's) is what makes the room heavy.
+- The module's sprite quad and strip drawer now hand the host whole commands (pc_gpu3d_command, through a pointer at
+  0x01FF1FB0, below the unlock setting), as their words at the ports add up to, instead of one word at a time through
+  the port writer. Picture and sound byte-identical in all checks; under qemu the stairway's game thread went from
+  11.2 to 6.8 ms a frame (qemu makes calls through pointers dear; ~0.5 ms expected on the A9).

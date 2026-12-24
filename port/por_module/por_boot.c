@@ -22,7 +22,7 @@
 #define GAME_MAIN 0x02000c3cu     // the game's NitroMain
 
 #define JUMP_PAGE 0x01ff0000u
-#define JUMP_PAGE_SIZE 0x1fb4u // then the unlock setting (SETTING_UNLOCK), the host's port writer (HOST_PORT_WRITE) and the test room setting (SETTING_TEST_ROOM); the page from 0x2000 is the host's (port/nsp_mister/gx_ports.c)
+#define JUMP_PAGE_SIZE 0x1fb0u // then the host's command call (HOST_COMMAND), the unlock setting (SETTING_UNLOCK), the host's port writer (HOST_PORT_WRITE) and the test room setting (SETTING_TEST_ROOM); the page from 0x2000 is the host's (port/nsp_mister/gx_ports.c)
 #define JUMP_SLOT 8u
 static unsigned int sNextSlot = JUMP_PAGE; // the jump page's first free slot, after the patches'
 
@@ -363,6 +363,14 @@ void *pc_hw_reg(PcAddress addr); // the SDK layer's (sdk/host.c)
 #define HOST_PORT_WRITE 0x01FF1FB8u
 typedef void (*PortWrite)(PcAddress addr, unsigned int word);
 #define PORT(addr, word) (write != 0 ? write((addr), (word)) : (void)(REG32(addr) = (word)))
+// The host's whole command (pc_gpu3d_command, host/gpu3d.c), which the port writer's words add up to, without its
+// taking them in one by one: CMD for a command of one word at its port, VTX16 for VTX_16's two
+#define HOST_COMMAND 0x01FF1FB0u
+typedef void (*Command)(unsigned int command, unsigned int p0, unsigned int p1);
+#define CMD(addr, word)                                                                                                \
+    (command != 0 ? command(((addr) - 0x04000400u) / 4u, (word), 0) : PORT((addr), (word)))
+#define VTX16(xy, z)                                                                                                   \
+    (command != 0 ? command(0x23u, (xy), (z)) : (PORT(0x0400048Cu, (xy)), PORT(0x0400048Cu, (z))))
 
 static inline unsigned int Low16(int v) {
     return (unsigned int)v & 0xffffu;
@@ -395,21 +403,21 @@ void por_sprite_quad(int x, int y, unsigned int attr) {
     const unsigned int xy[4] = {left | top << 16, left | bottom << 16, right | bottom << 16, right | top << 16};
 
     const PortWrite write = *(PortWrite volatile *)(PcAddress)HOST_PORT_WRITE;
+    const Command command = *(Command volatile *)(PcAddress)HOST_COMMAND;
     if (write != 0) {
         // A transfer to the FIFO started before the quad comes before it; none starts during it
         (*(void (*volatile *)(void))(PcAddress)(HOST_PORT_WRITE + 4u))();
     }
-    PORT(0x04000500u, 1); // BEGIN_VTXS: quads
+    CMD(0x04000500u, 1); // BEGIN_VTXS: quads
     for (int i = 0; i < 4; i++) {
-        PORT(0x04000488u, texcoord[i]);
-        PORT(0x04000484u, 0x1ff00000u); // NORMAL: (0, 0, -1)
+        CMD(0x04000488u, texcoord[i]);
+        CMD(0x04000484u, 0x1ff00000u); // NORMAL: (0, 0, -1)
         // COLOR: the game's current sprite color, read again for each vertex as the game's code does
         unsigned int base = *(volatile unsigned int *)(PcAddress)0x020CA580u;
-        PORT(0x04000480u, *(volatile unsigned short *)(PcAddress)(base + 0x562Cu));
-        PORT(0x0400048Cu, xy[i]); // VTX_16: x, y
-        PORT(0x0400048Cu, 0);     // z
+        CMD(0x04000480u, *(volatile unsigned short *)(PcAddress)(base + 0x562Cu));
+        VTX16(xy[i], 0); // VTX_16: x, y and z
     }
-    PORT(0x04000504u, 0); // END_VTXS
+    CMD(0x04000504u, 0); // END_VTXS
 }
 
 // The strip drawer (func_02067940, its one caller draws the castle's 3D towers and their like): two halves of 32 quads,
@@ -451,6 +459,7 @@ int por_strip_draw(unsigned char *obj, unsigned char *p, int a2, int a3, int arg
             obj, p, a2, a3, arg5, arg6);
     }
     const PortWrite write = *(PortWrite volatile *)(PcAddress)HOST_PORT_WRITE;
+    const Command command = *(Command volatile *)(PcAddress)HOST_COMMAND;
     if (write != 0) {
         (*(void (*volatile *)(void))(PcAddress)(HOST_PORT_WRITE + 4u))();
     }
@@ -527,9 +536,9 @@ int por_strip_draw(unsigned char *obj, unsigned char *p, int a2, int a3, int arg
             const unsigned int t0 = Mid16(rowTop + scale);
             const unsigned int attr = (unsigned int)obj[0x71] | (unsigned int)*(volatile unsigned short *)(obj + 0x8c) << 4 |
                                       0xc0u;
-            PORT(0x040004A4u, (unsigned int)*(volatile unsigned short *)(obj + 0x8e) | attr |
+            CMD(0x040004A4u, (unsigned int)*(volatile unsigned short *)(obj + 0x8e) | attr |
                                   (unsigned int)obj[0x20] << 24 | (unsigned int)alpha << 16);
-            PORT(0x04000500u, 1);
+            CMD(0x04000500u, 1);
             const signed char rgb[4] = {(signed char)r8, (signed char)r7, (signed char)r6, 0};
             const unsigned int y40u = (unsigned int)y40 & 0xffffu, y44u = (unsigned int)y44 & 0xffffu;
             const unsigned int t1 = Mid16(rowBottom + scale);
@@ -537,29 +546,25 @@ int por_strip_draw(unsigned char *obj, unsigned char *p, int a2, int a3, int arg
     do {                                                                                                               \
         setColor(rgb);                                                                                                 \
         unsigned int base = *(volatile unsigned int *)(PcAddress)0x020CA580u;                                          \
-        PORT(0x04000480u, *(volatile unsigned short *)(PcAddress)(base + 0x562Cu));                                    \
+        CMD(0x04000480u, *(volatile unsigned short *)(PcAddress)(base + 0x562Cu));                                    \
     } while (0)
-            PORT(0x04000488u, Mid16(s0c + table[i + 12]) | t0 << 16);
+            CMD(0x04000488u, Mid16(s0c + table[i + 12]) | t0 << 16);
             STRIP_COLOR();
-            PORT(0x0400048Cu, ((unsigned int)x34 & 0xffffu) | y40u << 16);
-            PORT(0x0400048Cu, z);
-            PORT(0x04000488u, Mid16(s0c + table[i + 13]) | t1 << 16);
+            VTX16(((unsigned int)x34 & 0xffffu) | y40u << 16, z);
+            CMD(0x04000488u, Mid16(s0c + table[i + 13]) | t1 << 16);
             STRIP_COLOR();
-            PORT(0x0400048Cu, ((unsigned int)x38 & 0xffffu) | y44u << 16);
-            PORT(0x0400048Cu, z);
-            PORT(0x04000488u, Mid16(s10 + table[i + 13]) | t1 << 16);
+            VTX16(((unsigned int)x38 & 0xffffu) | y44u << 16, z);
+            CMD(0x04000488u, Mid16(s10 + table[i + 13]) | t1 << 16);
             STRIP_COLOR();
-            PORT(0x0400048Cu, ((unsigned int)r11 & 0xffffu) | y44u << 16);
-            PORT(0x0400048Cu, z);
-            PORT(0x04000488u, Mid16(s10 + table[i + 12]) | t0 << 16);
+            VTX16(((unsigned int)r11 & 0xffffu) | y44u << 16, z);
+            CMD(0x04000488u, Mid16(s10 + table[i + 12]) | t0 << 16);
             STRIP_COLOR();
 #undef STRIP_COLOR
-            PORT(0x0400048Cu, ((unsigned int)x3c & 0xffffu) | y40u << 16);
+            VTX16(((unsigned int)x3c & 0xffffu) | y40u << 16, z);
             if (h != 0) {
                 x3c = r11;
             }
-            PORT(0x0400048Cu, z);
-            PORT(0x04000504u, 0);
+            CMD(0x04000504u, 0);
             rowTop = rowBottom;
             rowBottom += tStep;
             y40 = y44;

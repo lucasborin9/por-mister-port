@@ -500,7 +500,7 @@ index bff9b57..cd67e5b 100644
              DrawLine(&drawn, y, row, out);
          } else {
 diff --git a/host/gpu3d.c b/host/gpu3d.c
-index a4eb51e..a145bb5 100644
+index a4eb51e..bcd9524 100644
 --- a/host/gpu3d.c
 +++ b/host/gpu3d.c
 @@ -1,4 +1,5 @@
@@ -1046,10 +1046,29 @@ index a4eb51e..a145bb5 100644
          }
          return;
      }
-@@ -870,6 +1192,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
+@@ -870,6 +1192,36 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
      Parameter(word);
  }
  
++// por-mister: a whole command of up to two parameters, for the module's own drawing (port/por_module/por_boot.c), as
++// the stores of its words to its port would give it (PortWrite), without taking them in one by one
++void pc_gpu3d_command(uint32_t command, uint32_t p0, uint32_t p1) {
++    pc_gpu3d_flush();
++    const int n = sParamCounts[command & 0xff];
++    if (n < 0 || n > 2) {
++        return;
++    }
++    if (n > 0) {
++        sCommand = 0;
++        sInto[0] = p0;
++        if (n > 1) {
++            sInto[1] = p1;
++        }
++    }
++    sParamCount = 0;
++    Submit((uint8_t)command);
++}
++
 +// dos-mister: a store to a command port, as the storage pc_gpu3d_register_access gives and the flush after it do it
 +// together (port/nsp_mister/gx_ports.c)
 +void pc_gpu3d_port_write(uintptr_t addr, uint32_t word) {
@@ -1064,7 +1083,7 @@ index a4eb51e..a145bb5 100644
  void pc_gpu3d_flush(void) {
      if (!sSlotPending) {
          return;
-@@ -882,14 +1215,16 @@ void pc_gpu3d_flush(void) {
+@@ -882,14 +1234,16 @@ void pc_gpu3d_flush(void) {
      }
  }
  
@@ -1086,7 +1105,7 @@ index a4eb51e..a145bb5 100644
      *REG_RAM_COUNT = (uint32_t)sGathering->count | (uint32_t)sVertexRamCount << 16;
      for (int i = 0; i < 16; i++) {
          REG_CLIPMTX_RESULT[i] = clip->m[i / 4][i % 4];
-@@ -933,7 +1268,13 @@ void *pc_gpu3d_register_access(uintptr_t addr) {
+@@ -933,7 +1287,13 @@ void *pc_gpu3d_register_access(uintptr_t addr) {
          return &sSlot;
      }
      if (addr >= STATUS_FIRST && addr < STATUS_END) {
@@ -1101,7 +1120,7 @@ index a4eb51e..a145bb5 100644
      }
      return NULL;
  }
-@@ -947,15 +1288,21 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
+@@ -947,15 +1307,21 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
          sSlotPending = false;
          return sSlotAddr;
      }
@@ -1123,7 +1142,7 @@ index a4eb51e..a145bb5 100644
      if (bank < 0 || bank > 3 || !pc_compose_capture_wide(bank)) {
          return false;
      }
-@@ -965,6 +1312,7 @@ bool pc_gpu3d_draw_wide_capture(int bank) {
+@@ -965,6 +1331,7 @@ bool pc_gpu3d_draw_wide_capture(int bank) {
  
  void pc_gpu3d_vblank(void) {
      pc_gpu3d_flush();
@@ -1131,7 +1150,7 @@ index a4eb51e..a145bb5 100644
      sVblanks++;
      if (!sSwapPending) {
          const Gpu3dPolygonList *again = pc_gpu3d_interp_idle();
-@@ -979,11 +1327,15 @@ void pc_gpu3d_vblank(void) {
+@@ -979,11 +1346,15 @@ void pc_gpu3d_vblank(void) {
      sGathering->manualSort = (sSwapParam & 1) != 0;
      sGathering->wBuffer = (sSwapParam & 2) != 0;
      Gpu3dPolygonList *done = sGathering;
