@@ -478,7 +478,7 @@ index bff9b57..cd67e5b 100644
              DrawLine(&drawn, y, row, out);
          } else {
 diff --git a/host/gpu3d.c b/host/gpu3d.c
-index a4eb51e..6979017 100644
+index a4eb51e..0b17101 100644
 --- a/host/gpu3d.c
 +++ b/host/gpu3d.c
 @@ -1,4 +1,5 @@
@@ -487,17 +487,39 @@ index a4eb51e..6979017 100644
  
  #include "compose.h"
  #include "gpu3d_internal.h"
-@@ -7,6 +8,9 @@
+@@ -7,6 +8,10 @@
  
  #include <SDL3/SDL.h>
  #include <math.h>
++#include <stdatomic.h>
 +#if defined(__ARM_NEON)
 +#include <arm_neon.h>
 +#endif
  
  #define FIFO_FIRST 0x04000400
  #define PORTS_FIRST 0x04000440
-@@ -60,6 +64,11 @@ static int32_t sVertex[3];
+@@ -32,6 +37,10 @@ typedef struct Matrix {
+ 
+ typedef Gpu3dClipVertex ClipVertex;
+ 
++static void Drain(void);
++static bool StatusSettled(void);
++static void StartGeometryThread(void);
++
+ // The number of parameters of each command, and -1 for the numbers that are no command
+ static int8_t sParamCounts[256];
+ 
+@@ -45,6 +54,9 @@ static int sPackedCount;
+ static int sPackedIndex;
+ static uint8_t sCommand;
+ static uint32_t sParams[32];
++// por-mister: the parameters as the intake gathers them, apart from those of the command being carried out (sParams):
++// with the geometry thread the two are on different threads
++static uint32_t sIn[32];
+ static int sParamCount;
+ 
+ // The geometry engine's state
+@@ -60,6 +72,11 @@ static int32_t sVertex[3];
  static int32_t sTexS, sTexT;
  static int32_t sOutS, sOutT;
  static float sR = 31, sG = 31, sB = 31;
@@ -509,7 +531,7 @@ index a4eb51e..6979017 100644
  static uint32_t sPolygonAttr, sPolygonAttrNext;
  static uint32_t sTexImage, sPaletteBase;
  static uint32_t sDiffuse, sAmbient, sSpecular, sEmission;
-@@ -76,7 +85,10 @@ static bool sBoxTestInside;
+@@ -76,7 +93,10 @@ static bool sBoxTestInside;
  static int sVertexRamCount;
  
  // The polygons gathered since the last swap, and the ones the rendering engine has
@@ -521,7 +543,7 @@ index a4eb51e..6979017 100644
  static Gpu3dPolygonList *sGathering = &sLists[0];
  Gpu3dPolygonList *pc_gpu3d_rendered = &sLists[1];
  static bool sSwapPending;
-@@ -95,6 +107,31 @@ static void Identity(Matrix *m) {
+@@ -95,6 +115,31 @@ static void Identity(Matrix *m) {
  static Matrix Multiply(const Matrix *a, const Matrix *b) {
      Matrix out;
      for (int i = 0; i < 4; i++) {
@@ -553,7 +575,7 @@ index a4eb51e..6979017 100644
          for (int j = 0; j < 4; j++) {
              int64_t sum = 0;
              for (int k = 0; k < 4; k++) {
-@@ -148,6 +185,7 @@ static void ResetEngine(void) {
+@@ -148,6 +193,7 @@ static void ResetEngine(void) {
      SDL_zeroa(sVertex);
      sTexS = sTexT = sOutS = sOutT = 0;
      sR = sG = sB = 31;
@@ -561,7 +583,7 @@ index a4eb51e..6979017 100644
      sPolygonAttr = sPolygonAttrNext = 0;
      sTexImage = sPaletteBase = 0;
      sDiffuse = sAmbient = sSpecular = sEmission = 0;
-@@ -163,17 +201,31 @@ static void ResetEngine(void) {
+@@ -163,17 +209,32 @@ static void ResetEngine(void) {
      sViewY2 = 191;
      sBoxTestInside = false;
      sVertexRamCount = 0;
@@ -579,6 +601,7 @@ index a4eb51e..6979017 100644
  void pc_gpu3d_init(void) {
      InitParamCounts();
      ResetEngine();
++    StartGeometryThread();
      pc_gpu3d_interp_init();
 -    sRenderer = pc_video_gpu() ? pc_gpu3d_gpu_init() : NULL;
 +    // dos-mister: NITROSDK_PC_RENDERER=gl draws on a fixed-function OpenGL GPU (Pinedra on the MiSTer)
@@ -595,7 +618,23 @@ index a4eb51e..6979017 100644
      if (sRenderer == NULL) {
          pc_video_gpu_failed();
          sRenderer = pc_gpu3d_software_init();
-@@ -339,7 +391,20 @@ static void Normal(uint32_t value) {
+@@ -181,6 +242,7 @@ void pc_gpu3d_init(void) {
+ }
+ 
+ void pc_gpu3d_finish(void) {
++    Drain();
+     if (*REG_DISPCAPCNT & DISPCAPCNT_ENABLE) {
+         const Gpu3dPolygonList *unmixed = pc_gpu3d_interp_unmixed();
+         if (unmixed != NULL) {
+@@ -191,6 +253,7 @@ void pc_gpu3d_finish(void) {
+ }
+ 
+ void pc_gpu3d_reset(void) {
++    Drain();
+     sRenderer->finish();
+     ResetEngine();
+     pc_gpu3d_interp_reset();
+@@ -339,7 +402,20 @@ static void Normal(uint32_t value) {
          sOutS = (int32_t)((nx * m[0][0] + ny * m[1][0] + nz * m[2][0]) >> 21) + sTexS;
          sOutT = (int32_t)((nx * m[0][1] + ny * m[1][1] + nz * m[2][1]) >> 21) + sTexT;
      }
@@ -617,7 +656,7 @@ index a4eb51e..6979017 100644
  }
  
  // Clipping against one plane: inside where the coordinate's sign times it is at most w
-@@ -351,7 +416,7 @@ static int ClipPlane(ClipVertex *in, int count, ClipVertex *out, int axis, int s
+@@ -351,7 +427,7 @@ static int ClipPlane(ClipVertex *in, int count, ClipVertex *out, int axis, int s
      int written = 0;
      for (int i = 0; i < count; i++) {
          ClipVertex *a = &in[i];
@@ -626,7 +665,7 @@ index a4eb51e..6979017 100644
          int64_t ca = axis == 0 ? a->x : axis == 1 ? a->y : a->z;
          int64_t cb = axis == 0 ? b->x : axis == 1 ? b->y : b->z;
          int64_t da = a->w * wScale - sign * ca * cScale;
-@@ -395,20 +460,41 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+@@ -395,20 +471,41 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
      int viewX1 = state->viewport[0], viewY1 = state->viewport[1];
      int viewX2 = state->viewport[2], viewY2 = state->viewport[3];
  
@@ -675,7 +714,7 @@ index a4eb51e..6979017 100644
          n = ClipPlane(buffers[current], n, buffers[current ^ 1], planes[p][0], planes[p][1], wide);
          current ^= 1;
      }
-@@ -422,13 +508,13 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+@@ -422,13 +519,13 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
      float width = (float)(viewX2 - viewX1 + 1);
      float height = (float)(viewY2 - viewY1 + 1);
      for (int i = 0; i < n; i++) {
@@ -694,7 +733,7 @@ index a4eb51e..6979017 100644
          v->w = w / ONE;
          v->r = c->r;
          v->g = c->g;
-@@ -440,7 +526,7 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+@@ -440,7 +537,7 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
      float area = 0;
      for (int i = 0; i < n; i++) {
          Gpu3dVertex *a = &polygon->vertices[i];
@@ -703,7 +742,7 @@ index a4eb51e..6979017 100644
          area += a->x * b->y - b->x * a->y;
      }
      bool front = area < 0;
-@@ -471,6 +557,10 @@ static void EmitPolygon(ClipVertex *vertices, int count) {
+@@ -471,6 +568,10 @@ static void EmitPolygon(ClipVertex *vertices, int count) {
  }
  
  static void Vertex(void) {
@@ -714,7 +753,7 @@ index a4eb51e..6979017 100644
      const Matrix *clip = Clip();
      int64_t x = sVertex[0], y = sVertex[1], z = sVertex[2];
      ClipVertex v;
-@@ -480,10 +570,25 @@ static void Vertex(void) {
+@@ -480,10 +581,25 @@ static void Vertex(void) {
          sOutS = (int32_t)((x * m[0][0] + y * m[1][0] + z * m[2][0]) >> 24) + sTexS;
          sOutT = (int32_t)((x * m[0][1] + y * m[1][1] + z * m[2][1]) >> 24) + sTexT;
      }
@@ -740,7 +779,7 @@ index a4eb51e..6979017 100644
      v.r = sR;
      v.g = sG;
      v.b = sB;
-@@ -564,6 +669,15 @@ static void Execute(uint8_t command) {
+@@ -564,6 +680,15 @@ static void Execute(uint8_t command) {
      uint32_t p = sParams[0];
      Matrix n;
  
@@ -756,7 +795,181 @@ index a4eb51e..6979017 100644
      switch (command) {
      case 0x10:
          sMatrixMode = p & 3;
-@@ -870,6 +984,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
+@@ -807,11 +932,153 @@ static void Execute(uint8_t command) {
+     }
+ }
+ 
++
++// por-mister: the geometry engine on a thread of its own. On the DS the 3D engine works through its FIFO while the CPU
++// goes on; here each command was carried out by the game's own thread, which in a room of 3D scenery is ~12,000
++// commands a frame. The intake (the ports, the FIFO's packed words, their parameters) stays on the game's thread and
++// hands each whole command to a ring, which the geometry thread carries out in order. What the game's thread reads of
++// the engine waits for the ring to be done (Drain): the status registers, the vblank's swap, a cut. GXSTAT, which the
++// game polls between its display lists, waits only when a command still in the ring changes what it shows: the matrix
++// stacks' levels and overflow (0x11-0x14) and the box test (0x70). The commands are carried out as before and in the
++// same order, so what is drawn is the same. NITROSDK_PC_GPU3D_THREAD=0 carries them out at once, as before
++#define RING_WORDS (1u << 16)
++#define RING_MASK (RING_WORDS - 1u)
++
++static uint32_t sRing[RING_WORDS];
++static _Atomic uint32_t sHead; // words handed over
++static _Atomic uint32_t sTail; // words carried out
++static _Atomic int sSleeping;
++static uint32_t sStatusAt; // the ring's position after the last command that changes GXSTAT
++static SDL_Semaphore *sWake;
++static bool sThreaded;
++static SDL_ThreadID sProducer;
++
++static void Execute(uint8_t command);
++
++static bool ChangesStatus(uint8_t command) {
++    return (command >= 0x11 && command <= 0x14) || command == 0x70;
++}
++
++static void Submit(uint8_t command) {
++    const int n = sParamCounts[command] > 0 ? sParamCounts[command] : 0;
++    if (!sThreaded) {
++        SDL_memcpy(sParams, sIn, sizeof(sIn[0]) * (size_t)n);
++        Execute(command);
++        return;
++    }
++    if (sProducer != SDL_GetCurrentThreadID()) {
++        static bool reported;
++        if (!reported) {
++            reported = true;
++            SDL_LogError(SDL_LOG_CATEGORY_RENDER, "3D commands from a second thread: the geometry thread is unsafe");
++        }
++    }
++    const uint32_t head = atomic_load_explicit(&sHead, memory_order_relaxed);
++    while (head + 1u + (uint32_t)n - atomic_load_explicit(&sTail, memory_order_acquire) > RING_WORDS) {
++        SDL_CPUPauseInstruction();
++    }
++    sRing[head & RING_MASK] = command | (uint32_t)n << 8;
++    for (int i = 0; i < n; i++) {
++        sRing[(head + 1u + (uint32_t)i) & RING_MASK] = sIn[i];
++    }
++    const uint32_t next = head + 1u + (uint32_t)n;
++    if (ChangesStatus(command)) {
++        sStatusAt = next;
++    }
++    atomic_store(&sHead, next); // sequentially consistent with sSleeping: no wake is lost
++    if (atomic_load(&sSleeping) && atomic_exchange(&sSleeping, 0)) {
++        SDL_SignalSemaphore(sWake);
++    }
++}
++
++#if defined(DOS_MISTER)
++void dos_nsp_mister_second_core(const char *what);
++#endif
++
++static int SDLCALL GeometryThread(void *unused) {
++    (void)unused;
++#if defined(DOS_MISTER)
++    dos_nsp_mister_second_core("geometry");
++#endif
++    uint32_t tail = atomic_load_explicit(&sTail, memory_order_relaxed);
++    for (;;) {
++        const uint32_t head = atomic_load_explicit(&sHead, memory_order_acquire);
++        if (tail != head) {
++            while (tail != head) {
++                const uint32_t h = sRing[tail & RING_MASK];
++                const uint32_t n = h >> 8;
++                for (uint32_t i = 0; i < n; i++) {
++                    sParams[i] = sRing[(tail + 1u + i) & RING_MASK];
++                }
++                Execute((uint8_t)h);
++                tail += 1u + n;
++                atomic_store_explicit(&sTail, tail, memory_order_release);
++            }
++            continue;
++        }
++        // A little waiting for more before sleeping: the commands come in bursts
++        bool more = false;
++        for (int spin = 0; spin < 2000 && !more; spin++) {
++            SDL_CPUPauseInstruction();
++            more = atomic_load_explicit(&sHead, memory_order_acquire) != tail;
++        }
++        if (more) {
++            continue;
++        }
++        atomic_store(&sSleeping, 1);
++        if (atomic_load(&sHead) != tail) {
++            if (atomic_exchange(&sSleeping, 0) == 0) {
++                SDL_WaitSemaphore(sWake); // the game's thread saw it asleep and woke it
++            }
++            continue;
++        }
++        SDL_WaitSemaphore(sWake);
++    }
++    return 0;
++}
++
++// Until the geometry thread has carried out every command handed over
++static void Drain(void) {
++    if (!sThreaded) {
++        return;
++    }
++    const uint32_t head = atomic_load_explicit(&sHead, memory_order_relaxed);
++    for (int spin = 0; atomic_load_explicit(&sTail, memory_order_acquire) != head; spin++) {
++        if (spin < 20000) {
++            SDL_CPUPauseInstruction();
++        } else {
++            SDL_Delay(0);
++        }
++    }
++}
++
++// Whether GXSTAT shows now what it will once the ring is done
++static bool StatusSettled(void) {
++    return !sThreaded || (int32_t)(atomic_load_explicit(&sTail, memory_order_acquire) - sStatusAt) >= 0;
++}
++
++static void StartGeometryThread(void) {
++    const char *want = SDL_getenv("NITROSDK_PC_GPU3D_THREAD");
++    if ((want != NULL && SDL_strcmp(want, "0") == 0) || SDL_GetNumLogicalCPUCores() < 2) {
++        return;
++    }
++    sWake = SDL_CreateSemaphore(0);
++    sProducer = SDL_GetCurrentThreadID();
++    SDL_Thread *thread = sWake != NULL ? SDL_CreateThread(GeometryThread, "geometry", NULL) : NULL;
++    if (thread == NULL) {
++        SDL_LogWarn(SDL_LOG_CATEGORY_RENDER, "No geometry thread (%s): the 3D commands are carried out at once", SDL_GetError());
++        return;
++    }
++    SDL_DetachThread(thread);
++    sThreaded = true;
++    SDL_Log("The 3D commands are carried out on a thread of their own");
++}
++
+ // A parameter word for the command waiting for parameters
+ static void Parameter(uint32_t word) {
+-    sParams[sParamCount++] = word;
++    sIn[sParamCount++] = word;
+     if (sParamCount >= sParamCounts[sCommand]) {
+-        Execute(sCommand);
++        Submit(sCommand);
+         sParamCount = 0;
+         sCommand = 0;
+     }
+@@ -825,7 +1092,7 @@ static void NextPacked(void) {
+         if (count == 0) {
+             if (command != 0) {
+                 sParamCount = 0;
+-                Execute(command);
++                Submit(command);
+             }
+             continue;
+         }
+@@ -859,7 +1126,7 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
+     if (sParamCounts[command] <= 0) {
+         if (sParamCounts[command] == 0) {
+             sParamCount = 0;
+-            Execute(command);
++            Submit(command);
+         }
+         return;
+     }
+@@ -870,6 +1137,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
      Parameter(word);
  }
  
@@ -774,7 +987,44 @@ index a4eb51e..6979017 100644
  void pc_gpu3d_flush(void) {
      if (!sSlotPending) {
          return;
-@@ -947,6 +1072,10 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
+@@ -882,14 +1160,16 @@ void pc_gpu3d_flush(void) {
+     }
+ }
+ 
++// The commands are done at once, so the FIFO is always empty and nothing is busy
++static uint32_t StatusWord(void) {
++    return (*REG_GXSTAT & 0xc0000000) | (sBoxTestInside ? 2 : 0) | (uint32_t)(sPositionSp & 31) << 8 |
++           (uint32_t)sProjectionSp << 13 | (sStackOverflow ? 0x8000 : 0) | 0x06000000;
++}
++
+ static void UpdateStatus(void) {
+-    uint32_t gxstat = *REG_GXSTAT & 0xc0000000;
+     const Matrix *clip = Clip();
+ 
+-    // The commands are done at once, so the FIFO is always empty and nothing is busy
+-    gxstat |= (sBoxTestInside ? 2 : 0) | (uint32_t)(sPositionSp & 31) << 8 | (uint32_t)sProjectionSp << 13 |
+-              (sStackOverflow ? 0x8000 : 0) | 0x06000000;
+-    *REG_GXSTAT = gxstat;
++    *REG_GXSTAT = StatusWord();
+     *REG_RAM_COUNT = (uint32_t)sGathering->count | (uint32_t)sVertexRamCount << 16;
+     for (int i = 0; i < 16; i++) {
+         REG_CLIPMTX_RESULT[i] = clip->m[i / 4][i % 4];
+@@ -933,7 +1213,13 @@ void *pc_gpu3d_register_access(uintptr_t addr) {
+         return &sSlot;
+     }
+     if (addr >= STATUS_FIRST && addr < STATUS_END) {
+-        UpdateStatus();
++        if (addr < STATUS_FIRST + 4 && StatusSettled()) {
++            // GXSTAT alone, while the ring holds nothing that changes it (por-mister)
++            *REG_GXSTAT = StatusWord();
++        } else {
++            Drain();
++            UpdateStatus();
++        }
+     }
+     return NULL;
+ }
+@@ -947,15 +1233,21 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
          sSlotPending = false;
          return sSlotAddr;
      }
@@ -785,7 +1035,26 @@ index a4eb51e..6979017 100644
      return (uintptr_t)storage;
  }
  
-@@ -979,11 +1108,15 @@ void pc_gpu3d_vblank(void) {
+ void pc_gpu3d_cut(void) {
+     pc_gpu3d_flush();
++    Drain();
+     pc_gpu3d_interp_cut(sSwapPending);
+ }
+ 
+ bool pc_gpu3d_draw_wide_capture(int bank) {
++    Drain();
+     if (bank < 0 || bank > 3 || !pc_compose_capture_wide(bank)) {
+         return false;
+     }
+@@ -965,6 +1257,7 @@ bool pc_gpu3d_draw_wide_capture(int bank) {
+ 
+ void pc_gpu3d_vblank(void) {
+     pc_gpu3d_flush();
++    Drain();
+     sVblanks++;
+     if (!sSwapPending) {
+         const Gpu3dPolygonList *again = pc_gpu3d_interp_idle();
+@@ -979,11 +1272,15 @@ void pc_gpu3d_vblank(void) {
      sGathering->manualSort = (sSwapParam & 1) != 0;
      sGathering->wBuffer = (sSwapParam & 2) != 0;
      Gpu3dPolygonList *done = sGathering;

@@ -316,3 +316,13 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   Same sound and sums in the stairway, the portrait hall and the 17,600 frames. (One run of the 17,600 frames had
   other GPU sums at its logos and in the forest; the same build run again had the old ones: the check runs are not
   always alike.)
+- **The geometry engine on a thread of its own** (host/gpu3d.c; the second core on the MiSTer, at the drawing thread's
+  priority). The stairway sends ~12,000 3D commands a frame (2,190 COLOR, 3,140 TEXCOORD, 3,170 vertices, 955
+  NORMAL, 631 BEGIN and END, 566 POLYGON_ATTR...), each carried out on the game's thread. The intake stays there and
+  hands whole commands to a ring; the geometry thread carries them out in order. The game's thread waits for the ring
+  at the vblank, a cut, a wide capture and any 3D status read but GXSTAT's. GXSTAT is read ~114 times a frame, mostly
+  by the display-list sender at 0x0209e428 (it waits for "FIFO less than half full" and sets the FIFO's interrupt
+  mode): it waits only while the ring holds a command that changes what it shows (0x11-0x14, the stacks; 0x70, the
+  box test). Left: ~15 waits a frame, ~140 words each, of ~30,000. Same sums and sound in the stairway, the portrait
+  hall and the 17,600 frames. Under qemu the stairway's game thread 9.18 -> 8.13 ms (90 %: 11.2 -> 9.1).
+  NITROSDK_PC_GPU3D_THREAD=0 carries the commands out at once, as before.
