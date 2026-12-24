@@ -478,7 +478,7 @@ index bff9b57..cd67e5b 100644
              DrawLine(&drawn, y, row, out);
          } else {
 diff --git a/host/gpu3d.c b/host/gpu3d.c
-index a4eb51e..cccaedd 100644
+index a4eb51e..6979017 100644
 --- a/host/gpu3d.c
 +++ b/host/gpu3d.c
 @@ -1,4 +1,5 @@
@@ -626,37 +626,56 @@ index a4eb51e..cccaedd 100644
          int64_t ca = axis == 0 ? a->x : axis == 1 ? a->y : a->z;
          int64_t cb = axis == 0 ? b->x : axis == 1 ? b->y : b->z;
          int64_t da = a->w * wScale - sign * ca * cScale;
-@@ -396,19 +461,25 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+@@ -395,20 +460,41 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+     int viewX1 = state->viewport[0], viewY1 = state->viewport[1];
      int viewX2 = state->viewport[2], viewY2 = state->viewport[3];
  
-     // A polygon that crosses the far plane is dropped unless its attributes keep it
+-    // A polygon that crosses the far plane is dropped unless its attributes keep it
 -    bool far = false;
-+    bool far = false, crosses = false;
++    static const int planes[6][2] = {{2, -1}, {2, 1}, {0, -1}, {0, 1}, {1, -1}, {1, 1}};
++    // por-mister: the planes each vertex is outside of, in the order of planes (outside where the coordinate's sign
++    // times it is more than w, as ClipPlane has it). Any of them: the planes crossed; all of them: those the whole
++    // polygon is beyond
++    unsigned outsideAny = 0, outsideAll = 0x3f;
      for (int i = 0; i < count; i++) {
 -        far |= vertices[i].z > vertices[i].w;
 +        const Gpu3dClipVertex *v = &vertices[i];
-+        far |= v->z > v->w;
-+        crosses |= v->z > v->w || v->z < -v->w || v->x > v->w || v->x < -v->w || v->y > v->w || v->y < -v->w;
++        unsigned outside = (v->z < -v->w ? 1u : 0u) | (v->z > v->w ? 2u : 0u) | (v->x < -v->w ? 4u : 0u) |
++                           (v->x > v->w ? 8u : 0u) | (v->y < -v->w ? 16u : 0u) | (v->y > v->w ? 32u : 0u);
++        outsideAny |= outside;
++        outsideAll &= outside;
      }
-     if (far && !(state->attr & 0x1000)) {
+-    if (far && !(state->attr & 0x1000)) {
++    // A polygon that crosses the far plane is dropped unless its attributes keep it
++    if ((outsideAny & 2u) && !(state->attr & 0x1000)) {
          return;
      }
 -    SDL_memcpy(buffers[0], vertices, sizeof(ClipVertex) * count);
      int current = 0;
      // Clipped for a wide frame when the viewport is the whole screen. A smaller viewport keeps its own edges
      bool wide = list->wide && viewX1 == 0 && viewX2 == 255;
-     static const int planes[6][2] = {{2, -1}, {2, 1}, {0, -1}, {0, 1}, {1, -1}, {1, 1}};
+-    static const int planes[6][2] = {{2, -1}, {2, 1}, {0, -1}, {0, 1}, {1, -1}, {1, 1}};
 -    for (int p = 0; p < 6 && n > 0; p++) {
-+    // Most polygons lie inside every plane, and come out of the clipping as they are
-+    const bool clip = crosses || wide;
++    // por-mister: beyond one plane, clipping leaves nothing. Otherwise a polygon is clipped by the planes it crosses
++    // alone: against a plane that every vertex is inside, ClipPlane gives the vertices back as they are. A wide
++    // frame's left and right planes are farther out, so it is clipped by every plane, as before. Most polygons lie
++    // inside every plane, and come out of the clipping as they are
++    if (!wide && outsideAll != 0) {
++        return;
++    }
++    const unsigned clipPlanes = wide ? 0x3fu : outsideAny;
++    const bool clip = clipPlanes != 0;
 +    if (clip) {
 +        SDL_memcpy(buffers[0], vertices, sizeof(ClipVertex) * count);
 +    }
 +    for (int p = 0; clip && p < 6 && n > 0; p++) {
++        if (!(clipPlanes & (1u << p))) {
++            continue;
++        }
          n = ClipPlane(buffers[current], n, buffers[current ^ 1], planes[p][0], planes[p][1], wide);
          current ^= 1;
      }
-@@ -422,13 +493,13 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+@@ -422,13 +508,13 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
      float width = (float)(viewX2 - viewX1 + 1);
      float height = (float)(viewY2 - viewY1 + 1);
      for (int i = 0; i < n; i++) {
@@ -675,7 +694,7 @@ index a4eb51e..cccaedd 100644
          v->w = w / ONE;
          v->r = c->r;
          v->g = c->g;
-@@ -440,7 +511,7 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+@@ -440,7 +526,7 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
      float area = 0;
      for (int i = 0; i < n; i++) {
          Gpu3dVertex *a = &polygon->vertices[i];
@@ -684,7 +703,7 @@ index a4eb51e..cccaedd 100644
          area += a->x * b->y - b->x * a->y;
      }
      bool front = area < 0;
-@@ -471,6 +542,10 @@ static void EmitPolygon(ClipVertex *vertices, int count) {
+@@ -471,6 +557,10 @@ static void EmitPolygon(ClipVertex *vertices, int count) {
  }
  
  static void Vertex(void) {
@@ -695,7 +714,7 @@ index a4eb51e..cccaedd 100644
      const Matrix *clip = Clip();
      int64_t x = sVertex[0], y = sVertex[1], z = sVertex[2];
      ClipVertex v;
-@@ -480,10 +555,25 @@ static void Vertex(void) {
+@@ -480,10 +570,25 @@ static void Vertex(void) {
          sOutS = (int32_t)((x * m[0][0] + y * m[1][0] + z * m[2][0]) >> 24) + sTexS;
          sOutT = (int32_t)((x * m[0][1] + y * m[1][1] + z * m[2][1]) >> 24) + sTexT;
      }
@@ -721,7 +740,7 @@ index a4eb51e..cccaedd 100644
      v.r = sR;
      v.g = sG;
      v.b = sB;
-@@ -564,6 +654,15 @@ static void Execute(uint8_t command) {
+@@ -564,6 +669,15 @@ static void Execute(uint8_t command) {
      uint32_t p = sParams[0];
      Matrix n;
  
@@ -737,7 +756,7 @@ index a4eb51e..cccaedd 100644
      switch (command) {
      case 0x10:
          sMatrixMode = p & 3;
-@@ -870,6 +969,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
+@@ -870,6 +984,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
      Parameter(word);
  }
  
@@ -755,7 +774,7 @@ index a4eb51e..cccaedd 100644
  void pc_gpu3d_flush(void) {
      if (!sSlotPending) {
          return;
-@@ -947,6 +1057,10 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
+@@ -947,6 +1072,10 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
          sSlotPending = false;
          return sSlotAddr;
      }
@@ -766,7 +785,7 @@ index a4eb51e..cccaedd 100644
      return (uintptr_t)storage;
  }
  
-@@ -979,11 +1093,15 @@ void pc_gpu3d_vblank(void) {
+@@ -979,11 +1108,15 @@ void pc_gpu3d_vblank(void) {
      sGathering->manualSort = (sSwapParam & 1) != 0;
      sGathering->wBuffer = (sSwapParam & 2) != 0;
      Gpu3dPolygonList *done = sGathering;
@@ -2491,7 +2510,7 @@ index 29585be..ca3884f 100644
          OSi_ThreadInfo.isNeedRescheduling = FALSE;
          SwitchToReadyThread();
 diff --git a/sdk/nitro/wm/wm_nitro.c b/sdk/nitro/wm/wm_nitro.c
-index 2c80866..f6a80b6 100644
+index 2c80866..e32a17a 100644
 --- a/sdk/nitro/wm/wm_nitro.c
 +++ b/sdk/nitro/wm/wm_nitro.c
 @@ -28,6 +28,7 @@ typedef union Answer {
@@ -2502,7 +2521,43 @@ index 2c80866..f6a80b6 100644
      WMStartConnectCallback connect;
      WMDisconnectCallback disconnect;
      WMStartMPCallback mp;
-@@ -179,6 +180,68 @@ WMErrCode WM_StartScan(WMCallbackFunc callback, const WMScanParam *param) {
+@@ -42,6 +43,9 @@ typedef struct Pending {
+ } Pending;
+ 
+ static Pending sPending[ANSWER_COUNT];
++// por-mister: how many answers are waiting, so that the tick has nothing to look at in play (0.8 % of the game core's
++// time on the MiSTer, at every tick)
++static int sPendingCount;
+ static WMStatus sStatus;
+ static u16 sTgid;
+ 
+@@ -51,6 +55,7 @@ static void Deliver(void *arg) {
+     WMCallbackFunc callback = pending->callback;
+ 
+     pending->used = FALSE;
++    sPendingCount--;
+     if (callback != NULL) {
+         callback(&answer);
+     }
+@@ -58,6 +63,9 @@ static void Deliver(void *arg) {
+ 
+ // The answers that are due, as the FIFO's interrupt
+ void pc_arm7_wm_tick(void) {
++    if (sPendingCount == 0) {
++        return;
++    }
+     unsigned long long now = pc_host->time_ns();
+ 
+     for (int i = 0; i < ANSWER_COUNT; i++) {
+@@ -74,6 +82,7 @@ static Answer *Queue(WMCallbackFunc callback, u16 apiid, unsigned long long dela
+             Pending *pending = &sPending[i];
+ 
+             pending->used = TRUE;
++            sPendingCount++;
+             pending->due = pc_host->time_ns() + delay;
+             pending->callback = callback;
+             MI_CpuClear8(&pending->answer, sizeof(pending->answer));
+@@ -179,6 +188,68 @@ WMErrCode WM_StartScan(WMCallbackFunc callback, const WMScanParam *param) {
      return WM_ERRCODE_OPERATING;
  }
  

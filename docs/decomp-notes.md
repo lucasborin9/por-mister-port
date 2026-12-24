@@ -283,3 +283,18 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   rooms are save rooms (3:0:23, 1,204 polygons, 9.0 ms under qemu). Bosses: Dracula (0:9:1), Brauner (11:0:0, after
   his cutscene), Mummy Man (4:1:8) and Death (0:7:2) fight from a test room; Legion (5:2:12) and Behemoth don't
   (their fights start on entering), Boss Rush's Legion (10:1:5) does.
+- **Fourth tour** (`por-20261224-100141`, the chosen rooms from file 6): the keep's stairway (0:9:3) 46.8 fps, the
+  game's thread 19.9 ms at the median; Sandy Grave 3:0:19 57.1 (16.1 ms), Dracula 58.0, Death 58.4, the portraits
+  58.2; the rest 59.8-60.0. On the A9 in the stairway the host's 3D path is about a third of the game core
+  (pc_gpu3d_emit 11.1 %, Execute 5.4, Vertex 3.6, the port writes and Fetch ~7), libc 12.4 % (unnamed: the MiSTer's
+  libc), the sound mixer 7.0, the game's own code 5.8.
+- **Clipping by the planes crossed** (host/gpu3d.c, pc_gpu3d_emit): in the stairway ~830 polygons a frame reach it,
+  58 % cross a plane, 1.24 planes each, and every one was clipped by all six (ClipPlane copying its vertices each
+  time). Each vertex now has the planes it is outside of: a polygon beyond one plane is dropped (clipping left
+  nothing), and one that crosses is clipped by those planes alone (against a plane every vertex is inside, ClipPlane
+  gives them back as they are). A wide frame is clipped as before. Same GPU sums and sound in the stairway and the
+  portrait hall a minute each; under qemu the stairway's game thread 11.16 -> 10.90 ms at the median.
+- **The wireless tick idle** (wm_nitro.c): pc_arm7_wm_tick looked at its 16 answer slots at every tick, 0.8 % of the
+  game core on the MiSTer with nothing wireless; it now returns while none is waiting. Same GPU sums; the sound is the
+  same for 134 s of the 17,600 frames, then shifted in time (no second louder or softer by more than 0.2 %): the fixed
+  clock moves at each host call, and the tick no longer asks the time.
