@@ -193,3 +193,13 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   line of the DS's time and takes the interrupts. Its dispatches fell 60-fold, the sound of frames 0–9,000 is
   bit-identical, and the dialogue under the emulated driver went from 56–58 to 60 fps (16 ms a frame under qemu). Left
   in that profile: the host's 3D geometry (Execute 24%, the GX port 15%).
+- **Third MiSTer run** (after the streaming fix): the dialogue at 60 fps, no sound gaps. Play in the castle grounds at
+  52–58 fps, 22–24.5 ms of CPU a frame, the game's thread with no time left ("game waited 0.00 ms"). There the game
+  draws ~510 sprite quads a frame by the 3D engine (func_0200370C: BEGIN, 4 × TEXCOORD, NORMAL, COLOR, VTX_16, END; the
+  caller sets POLYGON_ATTR, TEXIMAGE and PLTT_BASE): ~12,800 port writes a frame, each through a gx_ports stub. Under
+  qemu the game's thread took 12.5 ms a frame there, Execute 16.5% of the samples, the stubs ~12%, the mixer 6%.
+- **NORMAL's lighting deferred** (host/gpu3d.c): it is worked out when a vertex takes it, or before any command that
+  may change what it reads; a COLOR in between replaces it, as on the DS. Each of the quads' 2,060 normals a frame was
+  lit and then thrown away. The GPU sums (textures, vertices, draws) and the sound of the 17,600-frame no-save run are
+  the same as before to the byte. Under qemu: Execute 16.5% → 4%, the game's thread 12.5 → 11.3 ms a frame in play.
+- Next, if play still drops: send func_0200370C's words to the 3D intake without the stub for each.

@@ -389,7 +389,7 @@ index bff9b57..cd67e5b 100644
              DrawLine(&drawn, y, row, out);
          } else {
 diff --git a/host/gpu3d.c b/host/gpu3d.c
-index a4eb51e..24b0b0c 100644
+index a4eb51e..cccaedd 100644
 --- a/host/gpu3d.c
 +++ b/host/gpu3d.c
 @@ -1,4 +1,5 @@
@@ -408,7 +408,19 @@ index a4eb51e..24b0b0c 100644
  
  #define FIFO_FIRST 0x04000400
  #define PORTS_FIRST 0x04000440
-@@ -76,7 +80,10 @@ static bool sBoxTestInside;
+@@ -60,6 +64,11 @@ static int32_t sVertex[3];
+ static int32_t sTexS, sTexT;
+ static int32_t sOutS, sOutT;
+ static float sR = 31, sG = 31, sB = 31;
++// por-mister: a NORMAL's lighting is worked out when a vertex needs it (Vertex) or before any command but those that
++// leave its inputs alone. A COLOR in between replaces it, as on the DS, so it is never worked out: PoR's sprite quads
++// send NORMAL then COLOR for every vertex
++static bool sLightPending;
++static uint32_t sPendingNormal;
+ static uint32_t sPolygonAttr, sPolygonAttrNext;
+ static uint32_t sTexImage, sPaletteBase;
+ static uint32_t sDiffuse, sAmbient, sSpecular, sEmission;
+@@ -76,7 +85,10 @@ static bool sBoxTestInside;
  static int sVertexRamCount;
  
  // The polygons gathered since the last swap, and the ones the rendering engine has
@@ -420,7 +432,7 @@ index a4eb51e..24b0b0c 100644
  static Gpu3dPolygonList *sGathering = &sLists[0];
  Gpu3dPolygonList *pc_gpu3d_rendered = &sLists[1];
  static bool sSwapPending;
-@@ -95,6 +102,31 @@ static void Identity(Matrix *m) {
+@@ -95,6 +107,31 @@ static void Identity(Matrix *m) {
  static Matrix Multiply(const Matrix *a, const Matrix *b) {
      Matrix out;
      for (int i = 0; i < 4; i++) {
@@ -452,7 +464,15 @@ index a4eb51e..24b0b0c 100644
          for (int j = 0; j < 4; j++) {
              int64_t sum = 0;
              for (int k = 0; k < 4; k++) {
-@@ -163,17 +195,31 @@ static void ResetEngine(void) {
+@@ -148,6 +185,7 @@ static void ResetEngine(void) {
+     SDL_zeroa(sVertex);
+     sTexS = sTexT = sOutS = sOutT = 0;
+     sR = sG = sB = 31;
++    sLightPending = false;
+     sPolygonAttr = sPolygonAttrNext = 0;
+     sTexImage = sPaletteBase = 0;
+     sDiffuse = sAmbient = sSpecular = sEmission = 0;
+@@ -163,17 +201,31 @@ static void ResetEngine(void) {
      sViewY2 = 191;
      sBoxTestInside = false;
      sVertexRamCount = 0;
@@ -486,10 +506,15 @@ index a4eb51e..24b0b0c 100644
      if (sRenderer == NULL) {
          pc_video_gpu_failed();
          sRenderer = pc_gpu3d_software_init();
-@@ -342,6 +388,18 @@ static void Normal(uint32_t value) {
-     Light(value);
- }
- 
+@@ -339,7 +391,20 @@ static void Normal(uint32_t value) {
+         sOutS = (int32_t)((nx * m[0][0] + ny * m[1][0] + nz * m[2][0]) >> 21) + sTexS;
+         sOutT = (int32_t)((nx * m[0][1] + ny * m[1][1] + nz * m[2][1]) >> 21) + sTexT;
+     }
+-    Light(value);
++    sPendingNormal = value;
++    sLightPending = true;
++}
++
 +// The same float as the conversion from 64 bits, by the processor's own instruction when 32 are enough
 +static inline float ToFloat(int64_t value) {
 +    if ((int32_t)value == value) {
@@ -500,12 +525,10 @@ index a4eb51e..24b0b0c 100644
 +        return (float)((double)high * 4294967296.0 + (double)(uint32_t)value);
 +    }
 +    return (float)value;
-+}
-+
+ }
+ 
  // Clipping against one plane: inside where the coordinate's sign times it is at most w
- // With wide, the left and right planes are GPU3D_WIDE_WIDTH / 256 times as far out, so that a wide frame shows more of
- // the same view at its sides
-@@ -351,7 +409,7 @@ static int ClipPlane(ClipVertex *in, int count, ClipVertex *out, int axis, int s
+@@ -351,7 +416,7 @@ static int ClipPlane(ClipVertex *in, int count, ClipVertex *out, int axis, int s
      int written = 0;
      for (int i = 0; i < count; i++) {
          ClipVertex *a = &in[i];
@@ -514,7 +537,7 @@ index a4eb51e..24b0b0c 100644
          int64_t ca = axis == 0 ? a->x : axis == 1 ? a->y : a->z;
          int64_t cb = axis == 0 ? b->x : axis == 1 ? b->y : b->z;
          int64_t da = a->w * wScale - sign * ca * cScale;
-@@ -396,19 +454,25 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+@@ -396,19 +461,25 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
      int viewX2 = state->viewport[2], viewY2 = state->viewport[3];
  
      // A polygon that crosses the far plane is dropped unless its attributes keep it
@@ -544,7 +567,7 @@ index a4eb51e..24b0b0c 100644
          n = ClipPlane(buffers[current], n, buffers[current ^ 1], planes[p][0], planes[p][1], wide);
          current ^= 1;
      }
-@@ -422,13 +486,13 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+@@ -422,13 +493,13 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
      float width = (float)(viewX2 - viewX1 + 1);
      float height = (float)(viewY2 - viewY1 + 1);
      for (int i = 0; i < n; i++) {
@@ -563,7 +586,7 @@ index a4eb51e..24b0b0c 100644
          v->w = w / ONE;
          v->r = c->r;
          v->g = c->g;
-@@ -440,7 +504,7 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+@@ -440,7 +511,7 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
      float area = 0;
      for (int i = 0; i < n; i++) {
          Gpu3dVertex *a = &polygon->vertices[i];
@@ -572,7 +595,18 @@ index a4eb51e..24b0b0c 100644
          area += a->x * b->y - b->x * a->y;
      }
      bool front = area < 0;
-@@ -480,10 +544,25 @@ static void Vertex(void) {
+@@ -471,6 +542,10 @@ static void EmitPolygon(ClipVertex *vertices, int count) {
+ }
+ 
+ static void Vertex(void) {
++    if (sLightPending) {
++        sLightPending = false;
++        Light(sPendingNormal);
++    }
+     const Matrix *clip = Clip();
+     int64_t x = sVertex[0], y = sVertex[1], z = sVertex[2];
+     ClipVertex v;
+@@ -480,10 +555,25 @@ static void Vertex(void) {
          sOutS = (int32_t)((x * m[0][0] + y * m[1][0] + z * m[2][0]) >> 24) + sTexS;
          sOutT = (int32_t)((x * m[0][1] + y * m[1][1] + z * m[2][1]) >> 24) + sTexT;
      }
@@ -598,7 +632,23 @@ index a4eb51e..24b0b0c 100644
      v.r = sR;
      v.g = sG;
      v.b = sB;
-@@ -870,6 +949,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
+@@ -564,6 +654,15 @@ static void Execute(uint8_t command) {
+     uint32_t p = sParams[0];
+     Matrix n;
+ 
++    if (sLightPending) {
++        if (command == 0x20) {
++            sLightPending = false; // COLOR: the lit color is replaced before any vertex takes it
++        } else if (command < 0x21 || command > 0x28) {
++            sLightPending = false; // a command that may change what the lighting reads
++            Light(sPendingNormal);
++        } // NORMAL, TEXCOORD and the vertices keep it waiting
++    }
++
+     switch (command) {
+     case 0x10:
+         sMatrixMode = p & 3;
+@@ -870,6 +969,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
      Parameter(word);
  }
  
@@ -616,7 +666,7 @@ index a4eb51e..24b0b0c 100644
  void pc_gpu3d_flush(void) {
      if (!sSlotPending) {
          return;
-@@ -947,6 +1037,10 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
+@@ -947,6 +1057,10 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
          sSlotPending = false;
          return sSlotAddr;
      }
@@ -627,7 +677,7 @@ index a4eb51e..24b0b0c 100644
      return (uintptr_t)storage;
  }
  
-@@ -979,11 +1073,15 @@ void pc_gpu3d_vblank(void) {
+@@ -979,11 +1093,15 @@ void pc_gpu3d_vblank(void) {
      sGathering->manualSort = (sSwapParam & 1) != 0;
      sGathering->wBuffer = (sSwapParam & 2) != 0;
      Gpu3dPolygonList *done = sGathering;
