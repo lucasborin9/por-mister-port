@@ -411,3 +411,21 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   (15.5 before), none of its late frames the game's; all ten places 59.9-60, no hang in 13 runs.
 - Borders: the user's five DS frames replace the DS Lite one, as the user made and cleaned them. The opening
   (x 64-575, y 48-431) has to be fully transparent, because the border is drawn over the game's picture.
+
+### Two faults found while porting Order of Ecclesia (2026-12-24)
+- **Watchdog, false hangs:** `WatchFrames` counted ten `sleep(1)` as 10 s, but the profiler's SIGPROF (`measure`, `tour`)
+  ends a sleep early. It now goes by the clock. Forced on the PC (sleeps cut to 0.2 s, a stall of about 5 s): v0.9.0 ends the
+  run with "no new frame for 10 s", the new build plays on, and a real stop is still caught. By itself it didn't
+  happen in PoR: 0 of 6 profiled starts of v0.9.0.
+- **A thread switch inside `pc_arm7_tick`:** a word sent to the ARM9 let interrupts in, and one that woke another thread
+  switched to it with the tick half done and its flag set. In PoR this happened some 12,000 times in the 17,600-frame
+  run, each time short, so the sound alarms never stopped for good. Interrupts now stay masked in the tick
+  (`pc_os_run_masked`).
+- **Output against v0.9.0:** picture identical in all three checks, sound identical in the stairway and the portraits'
+  hall. In the 17,600-frame run the sound differs, the same way each time, in two places of one 5 ms driver period
+  (frames 8141 and 11654, in the voiced dialogue). At 11654 v0.9.0 played wrong samples and jumped by 825 where the
+  right ones resumed; the new build joins smoothly. At 8141 both are smooth, so which is right isn't known. New baseline
+  of that run: picture 30d81e4b, sound ef7f679f.
+- **Soak:** seven paced runs (0:9:3 and 0:11:0 twice, 0:7:2, 9,000 frames of the story twice), 60 fps, no hang.
+- `tools/check` (from OoE) has the gate, soak and timing scripts, `port.env` PoR's settings; the save is a copy at
+  `~/por-mister/src/test-saves/tour.sav`. CHECK_HOST and CHECK_MODULE take another build's binaries.

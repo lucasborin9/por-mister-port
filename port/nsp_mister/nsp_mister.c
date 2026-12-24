@@ -467,10 +467,13 @@ static void PrintProc(const char *task, const char *file) {
 static void *WatchFrames(void *unused) {
     (void)unused;
     unsigned int seen = sPresented;
-    for (int still = 0; still < HANG_SECONDS;) {
+    // By the clock: the profiler's signals (tools/pcprof.c) end a sleep early, and ten short ones could pass for 10 s
+    for (double since = Wall(); Wall() - since < HANG_SECONDS;) {
         sleep(1);
         const unsigned int now = sPresented;
-        still = now == seen ? still + 1 : 0;
+        if (now != seen) {
+            since = Wall();
+        }
         seen = now;
     }
     fprintf(stderr, "\ndos-mister: no new frame for %d s after frame %u, stopping. The threads:\n", HANG_SECONDS, seen);

@@ -3478,6 +3478,49 @@ index 9ee9ff8..55d860b 100644
  uint8_t *pc_vram_bank(PcVramBank bank);
  uint8_t pc_vram_bank_cnt(PcVramBank bank);
  
+diff --git a/sdk/nitro/arm7/arm7.c b/sdk/nitro/arm7/arm7.c
+index 517eb9d..b66e64e 100644
+--- a/sdk/nitro/arm7/arm7.c
++++ b/sdk/nitro/arm7/arm7.c
+@@ -56,16 +56,10 @@ void pc_arm7_receive(u32 fifoTag, uintptr_t data, BOOL err) {
+     }
+ }
+ 
+-void pc_arm7_tick(void) {
++static void RunServices(void) {
+     static u32 sFrame;
+-    static BOOL sTicking;
+     u32 frame = pc_host->frame_count();
+ 
+-    // A word the services send to the ARM9 lets interrupts in, which would tick again from within
+-    if (sTicking) {
+-        return;
+-    }
+-    sTicking = TRUE;
+     pc_arm7_snd_tick();
+     pc_arm7_wm_tick();
+     pc_arm7_mic_tick();
+@@ -73,5 +67,20 @@ void pc_arm7_tick(void) {
+         sFrame++;
+         pc_arm7_tp_frame();
+     }
++}
++
++void pc_os_run_masked(void (*fn)(void)); // os_interrupt.c
++
++void pc_arm7_tick(void) {
++    static BOOL sTicking;
++
++    // por-mister: interrupts stay masked meanwhile. A word sent to the ARM9 used to let them in, and one that woke another
++    // thread switched to it here, with sTicking left set until this thread ran again: no service ticked meanwhile, and
++    // the sound alarms stopped (found in Order of Ecclesia's movie, which waits for one without sleeping)
++    if (sTicking) {
++        return;
++    }
++    sTicking = TRUE;
++    pc_os_run_masked(RunServices);
+     sTicking = FALSE;
+ }
 diff --git a/sdk/nitro/arm7/snd.c b/sdk/nitro/arm7/snd.c
 index b6a3fd8..2d2bba6 100644
 --- a/sdk/nitro/arm7/snd.c
@@ -3619,7 +3662,7 @@ index 4254dec..68e2db4 100644
      entry->func(entry->arg);
      if (entry->returnTo != NULL) {
 diff --git a/sdk/nitro/os/os_interrupt.c b/sdk/nitro/os/os_interrupt.c
-index 29585be..ca3884f 100644
+index 29585be..1a121d4 100644
 --- a/sdk/nitro/os/os_interrupt.c
 +++ b/sdk/nitro/os/os_interrupt.c
 @@ -155,6 +155,16 @@ static u32 LowestBit(u32 bits) {
@@ -3647,6 +3690,22 @@ index 29585be..ca3884f 100644
      if (OSi_ThreadInfo.isNeedRescheduling) {
          OSi_ThreadInfo.isNeedRescheduling = FALSE;
          SwitchToReadyThread();
+@@ -200,6 +211,15 @@ static void SwitchToReadyThread(void) {
+ __attribute__((weak)) void pc_debug_vblank(void) {
+ }
+ 
++// por-mister: runs fn with interrupts masked, and takes none on return: the caller goes on to do that
++void pc_os_run_masked(void (*fn)(void)) {
++    u32 saved = sCpsrIrqFiq;
++
++    sCpsrIrqFiq |= CPSR_IRQ;
++    fn();
++    sCpsrIrqFiq = saved;
++}
++
+ static void DispatchPending(void) {
+     u32 pending;
+ 
 diff --git a/sdk/nitro/wm/wm_nitro.c b/sdk/nitro/wm/wm_nitro.c
 index 2c80866..e32a17a 100644
 --- a/sdk/nitro/wm/wm_nitro.c

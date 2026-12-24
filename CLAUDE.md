@@ -81,6 +81,8 @@ Seeded on 2026-12-23 from DoS commit `e18b981`. Fixes can move between the two r
   `name_por.sh`, which redo the names from the dsd-only config of commit 6826839).
 - `tools/wsl`, `tools/nsp_mister`, `tools/gpuframe`, `scripts/docker`: the build, packaging, emulated-driver run
   (`emur.sh`; `swrun.sh`, the software renderer with screenshots), smoke test, frame comparison and replay tools.
+- `tools/check`: `gate.sh TAG [BASE]` (is the output the same as another build's?), `soak.sh` (hangs), `timing.sh`; run them
+  in WSL. The settings are in `port.env`.
 - `mister/native`: setup script, start scripts and launcher entry. They still name DoS's ROM and SHA-1, and the
   borders are the user's five DS frames (black, blue, lime, red, white).
 
