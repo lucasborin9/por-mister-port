@@ -478,7 +478,7 @@ index bff9b57..cd67e5b 100644
              DrawLine(&drawn, y, row, out);
          } else {
 diff --git a/host/gpu3d.c b/host/gpu3d.c
-index a4eb51e..058c722 100644
+index a4eb51e..9e2b2f9 100644
 --- a/host/gpu3d.c
 +++ b/host/gpu3d.c
 @@ -1,4 +1,5 @@
@@ -795,7 +795,7 @@ index a4eb51e..058c722 100644
      switch (command) {
      case 0x10:
          sMatrixMode = p & 3;
-@@ -807,11 +932,179 @@ static void Execute(uint8_t command) {
+@@ -807,11 +932,196 @@ static void Execute(uint8_t command) {
      }
  }
  
@@ -929,11 +929,28 @@ index a4eb51e..058c722 100644
 +    }
 +    Publish();
 +    const uint32_t head = sWritten;
++    uint64_t since = 0;
 +    for (int spin = 0; atomic_load_explicit(&sTail, memory_order_acquire) != head; spin++) {
 +        if (spin < 20000) {
 +            SDL_CPUPauseInstruction();
-+        } else {
-+            SDL_Delay(0);
++            continue;
++        }
++        SDL_Delay(0);
++        // Waiting long: said, with the ring's state, and the geometry thread woken again
++        const uint64_t now = SDL_GetTicksNS();
++        if (since == 0) {
++            since = now;
++        } else if (now - since > 100000000ull) {
++            static int reported;
++            if (reported++ < 4) {
++                SDL_LogWarn(SDL_LOG_CATEGORY_RENDER, "Waited 100 ms for the geometry thread: written %u handed %u done %u asleep %d",
++                            (unsigned)sWritten, (unsigned)atomic_load(&sHead), (unsigned)atomic_load(&sTail),
++                            atomic_load(&sSleeping));
++            }
++            if (atomic_exchange(&sSleeping, 0)) {
++                SDL_SignalSemaphore(sWake);
++            }
++            since = now;
 +        }
 +    }
 +}
@@ -977,7 +994,7 @@ index a4eb51e..058c722 100644
          sParamCount = 0;
          sCommand = 0;
      }
-@@ -825,7 +1118,7 @@ static void NextPacked(void) {
+@@ -825,7 +1135,7 @@ static void NextPacked(void) {
          if (count == 0) {
              if (command != 0) {
                  sParamCount = 0;
@@ -986,7 +1003,7 @@ index a4eb51e..058c722 100644
              }
              continue;
          }
-@@ -859,7 +1152,7 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
+@@ -859,7 +1169,7 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
      if (sParamCounts[command] <= 0) {
          if (sParamCounts[command] == 0) {
              sParamCount = 0;
@@ -995,7 +1012,7 @@ index a4eb51e..058c722 100644
          }
          return;
      }
-@@ -870,6 +1163,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
+@@ -870,6 +1180,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
      Parameter(word);
  }
  
@@ -1013,7 +1030,7 @@ index a4eb51e..058c722 100644
  void pc_gpu3d_flush(void) {
      if (!sSlotPending) {
          return;
-@@ -882,14 +1186,16 @@ void pc_gpu3d_flush(void) {
+@@ -882,14 +1203,16 @@ void pc_gpu3d_flush(void) {
      }
  }
  
@@ -1035,7 +1052,7 @@ index a4eb51e..058c722 100644
      *REG_RAM_COUNT = (uint32_t)sGathering->count | (uint32_t)sVertexRamCount << 16;
      for (int i = 0; i < 16; i++) {
          REG_CLIPMTX_RESULT[i] = clip->m[i / 4][i % 4];
-@@ -933,7 +1239,13 @@ void *pc_gpu3d_register_access(uintptr_t addr) {
+@@ -933,7 +1256,13 @@ void *pc_gpu3d_register_access(uintptr_t addr) {
          return &sSlot;
      }
      if (addr >= STATUS_FIRST && addr < STATUS_END) {
@@ -1050,7 +1067,7 @@ index a4eb51e..058c722 100644
      }
      return NULL;
  }
-@@ -947,15 +1259,21 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
+@@ -947,15 +1276,21 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
          sSlotPending = false;
          return sSlotAddr;
      }
@@ -1072,7 +1089,7 @@ index a4eb51e..058c722 100644
      if (bank < 0 || bank > 3 || !pc_compose_capture_wide(bank)) {
          return false;
      }
-@@ -965,6 +1283,7 @@ bool pc_gpu3d_draw_wide_capture(int bank) {
+@@ -965,6 +1300,7 @@ bool pc_gpu3d_draw_wide_capture(int bank) {
  
  void pc_gpu3d_vblank(void) {
      pc_gpu3d_flush();
@@ -1080,7 +1097,7 @@ index a4eb51e..058c722 100644
      sVblanks++;
      if (!sSwapPending) {
          const Gpu3dPolygonList *again = pc_gpu3d_interp_idle();
-@@ -979,11 +1298,15 @@ void pc_gpu3d_vblank(void) {
+@@ -979,11 +1315,15 @@ void pc_gpu3d_vblank(void) {
      sGathering->manualSort = (sSwapParam & 1) != 0;
      sGathering->wBuffer = (sSwapParam & 2) != 0;
      Gpu3dPolygonList *done = sGathering;
@@ -2335,7 +2352,7 @@ index 4a0ae21..fa6f273 100644
      SDL_free(sFnt);
      sFat = sFnt = NULL;
 diff --git a/host/sound.c b/host/sound.c
-index cbf81bb..47402bb 100644
+index cbf81bb..cc0951d 100644
 --- a/host/sound.c
 +++ b/host/sound.c
 @@ -116,6 +116,13 @@ void pc_sound_set_focused(bool focused) {
@@ -2535,7 +2552,7 @@ index cbf81bb..47402bb 100644
  // Plays the output slightly faster or slower to keep the device's queue near its target as the DS's clock and the
  // device's drift apart, around the speed the clock runs at to follow the display (pc_lcd_display_scale). The change
  // stays too small to hear as pitch, so output the game falls behind on is a gap
-@@ -401,13 +513,16 @@ static void AdjustRate(int queued) {
+@@ -401,13 +513,26 @@ static void AdjustRate(int queued) {
  }
  
  void pc_sound_advance(uint64_t ns) {
@@ -2543,6 +2560,16 @@ index cbf81bb..47402bb 100644
 +        return; // no frame is due, found without a division
 +    }
      uint64_t frames = ns * OUTPUT_RATE / 1000000000ULL;
++    // por-mister: more than a quarter second to mix at once (the clock leapt, or the game was held up) is skipped,
++    // said once, instead of mixed and written out
++    if (frames - sMixedFrames > OUTPUT_RATE / 4) {
++        static int reported;
++        if (reported++ < 4) {
++            SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO, "%llu ms of sound to mix at once: skipped",
++                        (unsigned long long)((frames - sMixedFrames) * 1000 / OUTPUT_RATE));
++        }
++        sMixedFrames = frames - CHUNK_FRAMES;
++    }
      int16_t chunk[CHUNK_FRAMES * 2];
      int16_t streamed[CHUNK_FRAMES * 2];
  
@@ -2553,7 +2580,7 @@ index cbf81bb..47402bb 100644
              MixFrame(&chunk[i * 2], &streamed[i * 2]);
          }
          pc_stream_audio(streamed, count, sMixedFrames);
-@@ -419,6 +534,11 @@ void pc_sound_advance(uint64_t ns) {
+@@ -419,6 +544,11 @@ void pc_sound_advance(uint64_t ns) {
                  SDL_FlushIO(sDump);
              }
          }
@@ -2566,10 +2593,10 @@ index cbf81bb..47402bb 100644
              int queued = SDL_GetAudioStreamQueued(sStream);
              // Run dry, at the start or after the game fell behind, the queue is filled to its target with silence, so
 diff --git a/host/stream.c b/host/stream.c
-index f1d326c..21cd346 100644
+index f1d326c..896d204 100644
 --- a/host/stream.c
 +++ b/host/stream.c
-@@ -65,8 +65,16 @@ static uint64_t sBase;
+@@ -65,8 +65,33 @@ static uint64_t sBase;
  static uint64_t sBaseReal;
  static uint32_t sSpeed = 1;
  
@@ -2578,7 +2605,24 @@ index f1d326c..21cd346 100644
 +uint64_t (*pc_stream_clock)(void);
 +
 +static uint64_t RealTicks(void) {
-+    return pc_stream_clock != NULL ? pc_stream_clock() : SDL_GetTicksNS();
++    if (pc_stream_clock == NULL) {
++        return SDL_GetTicksNS();
++    }
++    // The port's clock, watched: it is said once if it ever goes back or leaps, and never goes back
++    static uint64_t last;
++    uint64_t now = pc_stream_clock();
++    if (now < last || (last != 0 && now - last > 2000000000ull)) {
++        static int reported;
++        if (reported++ < 4) {
++            SDL_LogWarn(SDL_LOG_CATEGORY_SYSTEM, "The clock went from %llu to %llu ns (SDL's: %llu)",
++                        (unsigned long long)last, (unsigned long long)now, (unsigned long long)SDL_GetTicksNS());
++        }
++        if (now < last) {
++            now = last;
++        }
++    }
++    last = now;
++    return now;
 +}
 +
  uint64_t pc_stream_ticks_ns(void) {
@@ -2587,7 +2631,7 @@ index f1d326c..21cd346 100644
  }
  
  void pc_stream_delay_ns(uint64_t ns) {
-@@ -74,7 +82,7 @@ void pc_stream_delay_ns(uint64_t ns) {
+@@ -74,7 +99,7 @@ void pc_stream_delay_ns(uint64_t ns) {
  }
  
  static void SetSpeed(uint32_t speed) {
@@ -2860,7 +2904,7 @@ index 9ee9ff8..55d860b 100644
  uint8_t pc_vram_bank_cnt(PcVramBank bank);
  
 diff --git a/sdk/nitro/arm7/snd.c b/sdk/nitro/arm7/snd.c
-index b6a3fd8..17e3c06 100644
+index b6a3fd8..2d2bba6 100644
 --- a/sdk/nitro/arm7/snd.c
 +++ b/sdk/nitro/arm7/snd.c
 @@ -60,8 +60,15 @@ static void SetChannelTimer(int ch, u32 timer) {
@@ -2944,6 +2988,22 @@ index b6a3fd8..17e3c06 100644
      case SND_COMMAND_STOP_SEQ:
          pc_snd_seq_stop((int)arg[0]);
          break;
+@@ -260,6 +296,15 @@ void pc_arm7_snd_tick(void) {
+         pc_snd_reg_write(SND_REG_SOUNDCNT, SOUNDCNT_ENABLE | MASTER_VOLUME_MAX, 2);
+         sNextUpdate = now;
+     }
++    // por-mister: a driver more than a quarter second behind (the clock leapt, or the game was held up) goes on from
++    // now, said once, instead of catching up period by period
++    if (now > sNextUpdate + 250000000ull) {
++        static int reported;
++        if (reported++ < 4) {
++            pc_log("The sound driver was more than 250 ms behind; it goes on from now");
++        }
++        sNextUpdate = now;
++    }
+     while (now >= sNextUpdate) {
+         pc_host->sound_advance(sNextUpdate);
+         RunAlarms(sNextUpdate);
 diff --git a/sdk/nitro/card/card.c b/sdk/nitro/card/card.c
 index eb30e90..1d41e92 100644
 --- a/sdk/nitro/card/card.c

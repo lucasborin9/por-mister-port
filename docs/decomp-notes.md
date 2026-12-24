@@ -333,3 +333,15 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
 - **The geometry thread above the drawing** on core 1 (nice -15 against the drawing thread's -10): the game waits for
   the ring at the vblank, the drawing has a frame. (A check run of the portrait hall sometimes ends a frame early, its
   last line of sums missing; the frames drawn are the same.)
+- **Sixth tour** (`por-20261224-114820`, 3c115c1): nine places 59.8-60.0 fps, the stairway 51.2 (was 46.8; game
+  CPU per shown frame 27-30 ms with the drawing's). The clock read the A9's timer at 200.000 MHz, 2 us from the
+  kernel's after 20 ms. **The stairway hung after 1,452 frames**: no frame for 10 s, the game's thread running
+  (backtrace in the sound's write to /dev/MrAudio, from pc_sound_advance), the geometry thread asleep on its
+  semaphore, the DS's clock stood at 24.27 s. The run ended before its profile was written. Cause not found: the
+  ring's handing over and the clock read as right. A clock that went back (RealNs's subtraction underflows) or leapt
+  would have the sound driver catch up for hours, which fits. Guards, which say so in the log when they act:
+  - the port's clock never goes back, and a step back or a leap of over 2 s is logged (host/stream.c);
+  - the sound driver more than 250 ms behind goes on from now (snd.c), and the mixer skips more than 250 ms at once
+    (sound.c);
+  - a wait of over 100 ms for the geometry thread logs the ring's state and wakes the thread again.
+  Same sums and sound in the checks. (A check run's first frames sometimes differ at the logos, with any build.)
