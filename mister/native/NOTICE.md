@@ -2,7 +2,7 @@
 
 This port contains no game data. It needs your own dump of *Castlevania: Portrait of Ruin* (USA); the game's code and
 data are read from it when the game starts. *Castlevania* and *Portrait of Ruin* are Konami's.
-The borders are DS frames in five colors.
+The borders are handheld-style frames in five colors.
 
 | Files | What | License |
 | --- | --- | --- |
@@ -13,4 +13,4 @@ The borders are DS frames in five colors.
 | `lib/libSDL3.so.0` | SDL 3 | zlib, `licenses/SDL3.txt` |
 | the scripts, `borders/` | this port | |
 
-The port's source: based on github.com/lucasborin9/dos-mister-port (Dawn of Sorrow); this port's isn't published yet.
+The port's source: github.com/lucasborin9/por-mister-port

@@ -11,7 +11,7 @@ Written 2026-12-23, after the first session (mapping, naming, first boot). The d
 | Names | 747 library names in `decomp/config` (332 of them functions that game code calls), plus the 18 BIOS names dsd had. 109 of DoS's 118 patched functions found, and 4 more through their SDK 3 counterparts |
 | PC (qemu) | title, file select, a new game (emblem by touch) and the first area at 60 fps under the emulated driver (M1, M2 without a save room yet) |
 | Touch | not needed for the main game. The bonus Sisters mode needs it |
-| Status (2026-12-24) | M1-M3 done: the user plays on the MiSTer (touch mode on L2; START skips the emblem). M4 on the PC: the opening movie is cheap (3.5 ms a frame under qemu), Nintendo WFC fails with error 50099 and local wireless with an error, back to the title. M6 on the PC: Richter, the Sisters, Old Axe Armor and Boss Rush start and play. Left: 60 fps in the slowest rooms (City of Haze 57.5), and the user's play-through (M5) |
+| Status (2026-12-24, 0.9.0) | M1-M3 done; M4 (the opening movie, the online menus) and M6 on the PC only (Richter, the Sisters, Old Axe Armor and Boss Rush start and play). On the MiSTer ten heavy rooms and bosses average 59.9-60 fps. Left for 1.0: the play-through (M5), the bonus modes and touch on the MiSTer, and the check of every swapped function against SDK 3.1 (R) |
 
 **Go.** Every DoS-specific blocker so far had a direct PoR counterpart, fixed in the same places as in DoS: names, the
 module's patches, one NitroSDK-PC change. No game code needed decompiling. The game runs its own code to the

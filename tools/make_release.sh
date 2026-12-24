@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# make_release.sh: the release zip from the package, dist/dos-mister-port-<version>.zip, holding dos-native/ and
-# Scripts/dos_setup.sh as they go on the SD card. Run in WSL after scripts/docker/package_dos_native.sh.
+# make_release.sh: the release zip from the package, dist/por-mister-port-<version>.zip, holding por-native/ and
+# Scripts/por_setup.sh as they go on the SD card. Run in WSL after scripts/docker/package_por_native.sh.
 set -euo pipefail
 PORT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PORT/dist"
-[ -f dos-native/VERSION ] && [ -f Scripts/dos_setup.sh ] || { echo "Package first"; exit 1; }
-V="$(cat dos-native/VERSION)"
+[ -f por-native/VERSION ] && [ -f Scripts/por_setup.sh ] || { echo "Package first"; exit 1; }
+V="$(cat por-native/VERSION)"
 case "$V" in *dirty*) echo "The package was built from uncommitted changes ($V)"; exit 1 ;; esac
 # Run logs and settings from tests never go in
-[ -z "$(ls dos-native | grep -E '^(logs|config|state|settings.txt|dos-.*)$' || true)" ] || { echo "dist/dos-native has run files"; exit 1; }
-cp "$PORT/README.md" dos-native/README.md
-ZIP="dos-mister-port-$V.zip"
+[ -z "$(ls por-native | grep -E '^(logs|config|state|settings.txt|por-[0-9].*|.*\.(nds|sav|dsv|log|inputs|frames|profile|driver))$' || true)" ] || { echo "dist/por-native has run files"; exit 1; }
+cp "$PORT/README.md" por-native/README.md
+ZIP="por-mister-port-$V.zip"
 rm -f "$ZIP"
 python3 - "$ZIP" <<'PY'
 import os, sys, zipfile
 with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
-    for top in ('dos-native', 'Scripts'):
+    for top in ('por-native', 'Scripts'):
         for d, _, files in os.walk(top):
             for f in sorted(files):
                 p = os.path.join(d, f)

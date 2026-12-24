@@ -1,6 +1,6 @@
 # Portrait of Ruin for MiSTer (native ARM): notes for Claude
 
-This repo will port *Castlevania: Portrait of Ruin* to the MiSTer DE10-Nano the same way *Dawn of Sorrow* (DoS) was
+This repo ports *Castlevania: Portrait of Ruin* to the MiSTer DE10-Nano the same way *Dawn of Sorrow* (DoS) was
 ported in the sibling folder `../DoS Mister Port` (GitHub: lucasborin9/dos-mister-port, released as v1.0.0). The
 game's own ARM code runs unchanged on the MiSTer's Cortex-A9, inside NitroSDK-PC's host, which stands in for the DS
 hardware and system code. Pinedra's GPU core draws both screens. The target is 60 fps on HDMI and on a 15 kHz CRT.
