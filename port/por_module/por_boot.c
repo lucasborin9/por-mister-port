@@ -343,6 +343,70 @@ static void PatchStreamPace(void) {
     sNextSlot += JUMP_SLOT;
 }
 
+// The sprite part's quad (func_0200370C, called for each part by the two sprite drawers func_02003314 and its twin):
+// BEGIN_VTXS(quads), four times TEXCOORD, NORMAL, COLOR and VTX_16, END_VTXS. ~510 a frame in the castle's first
+// rooms, 25 port writes each, and each of the game's stores to a port goes through a stub of the host's
+// (port/nsp_mister/gx_ports.c): the game's thread had no time left there on the MiSTer. The same words, worked out as
+// the game's code does, now go through the SDK layer's way to the ports. x and y are the part's centre, attr its tile
+// (bits 0-11: column in bits 0-2, row above), horizontal flip (bit 17) and vertical flip (bit 18); the result is unused
+#define SPRITE_QUAD 0x0200370Cu
+#define REG32(addr) (*(volatile unsigned int *)pc_hw_reg(addr))
+void *pc_hw_reg(PcAddress addr); // the SDK layer's (sdk/host.c)
+
+static inline unsigned int Low16(int v) {
+    return (unsigned int)v & 0xffffu;
+}
+
+static inline int Sext16(unsigned int v) {
+    return (int)(v << 16) >> 16;
+}
+
+void por_sprite_quad(int x, int y, unsigned int attr) {
+    unsigned int tile = attr & 0xfffu;
+    unsigned int s0 = (tile & 7u) << 16, t0 = (tile >> 3) << 16;
+    unsigned int s1 = s0 + 0x10000u, t1 = t0 + 0x10000u;
+    int dx = 8, dy = 8;
+    if (attr & (1u << 17)) {
+        s0 -= 0x400u, s1 -= 0x400u, dx = -8;
+    }
+    if (attr & (1u << 18)) {
+        t1 -= 0x400u, t0 -= 0x400u, dy = -8;
+    }
+    // The texture coordinates as 12.4, from 16.16 by the game's shifts
+    unsigned int S0 = Low16((int)(s0 << 8) >> 16), T0 = Low16((int)(t0 << 8) >> 16);
+    unsigned int S1 = Low16((int)(s1 << 8) >> 16), T1 = Low16((int)(t1 << 8) >> 16);
+    unsigned int left = Low16(Sext16((unsigned int)(x - dx))), right = Low16(Sext16((unsigned int)(x + dx)));
+    unsigned int top = Low16(Sext16((unsigned int)(y - dy))), bottom = Low16(Sext16((unsigned int)(y + dy)));
+    const unsigned int texcoord[4] = {S0 | T0 << 16, S0 | T1 << 16, S1 | T1 << 16, S1 | T0 << 16};
+    const unsigned int xy[4] = {left | top << 16, left | bottom << 16, right | bottom << 16, right | top << 16};
+
+    REG32(0x04000500u) = 1; // BEGIN_VTXS: quads
+    for (int i = 0; i < 4; i++) {
+        REG32(0x04000488u) = texcoord[i];
+        REG32(0x04000484u) = 0x1ff00000u; // NORMAL: (0, 0, -1)
+        // COLOR: the game's current sprite color, read again for each vertex as the game's code does
+        unsigned int base = *(volatile unsigned int *)(PcAddress)0x020CA580u;
+        REG32(0x04000480u) = *(volatile unsigned short *)(PcAddress)(base + 0x562Cu);
+        REG32(0x0400048Cu) = xy[i]; // VTX_16: x, y
+        REG32(0x0400048Cu) = 0;     // z
+    }
+    REG32(0x04000504u) = 0; // END_VTXS
+}
+
+static void PatchSpriteQuad(void) {
+    volatile unsigned int *code = (volatile unsigned int *)(PcAddress)SPRITE_QUAD;
+    if (code[0] != 0xE92D4FF0u || code[1] != 0xE24DD004u || code[2] != 0xE59F31BCu) {
+        char line[128];
+        snprintf(line, sizeof line, "por: the sprite quad's code isn't as expected (%08x %08x %08x); left as it is",
+                 code[0], code[1], code[2]);
+        pc_host->log(line);
+        return;
+    }
+    code[0] = 0xe51ff004u; // ldr pc, [pc, #-4]
+    code[1] = (unsigned int)(PcAddress)por_sprite_quad;
+    por_clear_code_cache(SPRITE_QUAD, SPRITE_QUAD + 8u);
+}
+
 void NitroMain(void) {
     if (!Load()) {
         return;
@@ -353,6 +417,7 @@ void NitroMain(void) {
     Patch();
     PatchLoader();
     PatchStreamPace();
+    PatchSpriteQuad();
     por_clear_code_cache(0x01ff8000u, 0x02000000u);
     por_clear_code_cache(0x02000000u, 0x02400000u);
     pc_host->log("por: game code loaded and patched, starting it");

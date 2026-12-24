@@ -211,3 +211,7 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   sets the signal mask with a system call at each one. On ARM a switch is now `pc_fiber_swap_stacks` (r4-r11, d8-d15
   and the stack). Same GPU sums and sound over the 17,600 frames; the unpaced headless run 108 → 208 frames a second
   under qemu, the game's thread in play 11.3 → 11.0 ms there (qemu's system calls are cheap; the A9's aren't).
+- **The sprite quad in the module** (`por_sprite_quad`, `por_boot.c`): func_0200370C's entry jumps to C that works out
+  the same 25 words and writes them through the SDK layer's register path, without a gx_ports stub for each. Its first
+  three words are checked first. Same GPU sums and sound over the 17,600 frames. Under qemu in play: the game's
+  thread 11.0 → 10.8 ms a frame on average, its longest frame 26.6 → 18.9 ms; the stubs left the profile.
