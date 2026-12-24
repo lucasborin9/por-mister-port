@@ -203,3 +203,11 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   lit and then thrown away. The GPU sums (textures, vertices, draws) and the sound of the 17,600-frame no-save run are
   the same as before to the byte. Under qemu: Execute 16.5% → 4%, the game's thread 12.5 → 11.3 ms a frame in play.
 - Next, if play still drops: send func_0200370C's words to the 3D intake without the stub for each.
+- **Fourth MiSTer run** (the lighting deferred): play 57.5–59.8 fps, 54–56 from frame 16,750. The `.frames` file: the
+  game's thread 16.1 ms a frame on average in play (90% 17.2, max 19.9), 66 of the 95 late frames its own.
+- **Thread switches without a system call** (host/fiber.c): libc was ~11% of the game core's samples, and copies are
+  small (~600 calls, 350 KB a frame). The main thread waits for vblank by sleeping until an interrupt, and the line
+  interrupt wakes it each line: 263 idle → main switches a frame, ~526 in all, from the title on. glibc's swapcontext
+  sets the signal mask with a system call at each one. On ARM a switch is now `pc_fiber_swap_stacks` (r4-r11, d8-d15
+  and the stack). Same GPU sums and sound over the 17,600 frames; the unpaced headless run 108 → 208 frames a second
+  under qemu, the game's thread in play 11.3 → 11.0 ms there (qemu's system calls are cheap; the A9's aren't).

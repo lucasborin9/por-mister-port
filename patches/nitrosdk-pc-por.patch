@@ -341,10 +341,99 @@ index 9b08912..4bce0b9 100644
          if (!Enabled(channel)) {
              continue;
 diff --git a/host/fiber.c b/host/fiber.c
-index 18084a3..805bfbc 100644
+index 18084a3..b94464c 100644
 --- a/host/fiber.c
 +++ b/host/fiber.c
-@@ -193,3 +193,13 @@ bool pc_fiber_stack(uintptr_t address, uintptr_t *low, uintptr_t *high) {
+@@ -23,6 +23,10 @@ typedef struct Fiber {
+     // Destroyed while it ran: its stack is cleared once another fiber runs
+     bool zombie;
+     ucontext_t context;
++#if defined(__arm__)
++    // por-mister: where the fiber's switch left its stack (pc_fiber_swap_stacks)
++    uintptr_t sp;
++#endif
+     void *stack;
+     void (*entry)(void *arg);
+     void *arg;
+@@ -77,6 +81,51 @@ static void Start(int fiber) {
+     abort();
+ }
+ 
++#if defined(__arm__)
++// por-mister: on ARM a switch is pc_fiber_swap_stacks, not swapcontext, which glibc makes with a system call to set the signal
++// mask each time: PoR's main thread wakes at every line's interrupt to see whether its vblank came, ~526 switches a
++// frame. The mask is the same in every fiber, so nothing is lost. It keeps the registers that a call must keep (r4-r11,
++// d8-d15), leaves the stack's address in *from and takes the other's
++void pc_fiber_swap_stacks(uintptr_t *from, uintptr_t to);
++// A new fiber's first switch lands here, with its number in r4, on a stack aligned to 8
++void pc_fiber_first_run(void);
++__asm__("    .text\n"
++        "    .arm\n"
++        "    .p2align 2\n"
++        "    .globl pc_fiber_swap_stacks\n"
++        "    .type pc_fiber_swap_stacks, %function\n"
++        "pc_fiber_swap_stacks:\n"
++        "    push {r4-r11, lr}\n"
++        "    vpush {d8-d15}\n"
++        "    str sp, [r0]\n"
++        "    mov sp, r1\n"
++        "    vpop {d8-d15}\n"
++        "    pop {r4-r11, pc}\n"
++        "    .size pc_fiber_swap_stacks, . - pc_fiber_swap_stacks\n"
++        "    .globl pc_fiber_first_run\n"
++        "    .type pc_fiber_first_run, %function\n"
++        "pc_fiber_first_run:\n"
++        "    mov r0, r4\n"
++        "    bl pc_fiber_start\n"
++        "    udf #0\n"
++        "    .size pc_fiber_first_run, . - pc_fiber_first_run\n");
++
++void pc_fiber_start(int fiber);
++void pc_fiber_start(int fiber) {
++    Start(fiber);
++}
++
++// The stack a new fiber's first switch takes: d8-d15, r4-r11 and the return address, as pc_fiber_swap_stacks pops them
++static uintptr_t FirstStack(uint8_t *stack, unsigned int fiber) {
++    uint32_t *top = (uint32_t *)(stack + FIBER_STACK_SIZE);
++    uint32_t *frame = top - 27; // 16 words of d8-d15, 9 registers, and 2 words so that the stack is aligned after
++    SDL_memset(frame, 0, 27 * sizeof(uint32_t));
++    frame[16] = fiber; // r4
++    frame[24] = (uint32_t)(uintptr_t)pc_fiber_first_run; // lr, popped as pc
++    return (uintptr_t)frame;
++}
++#endif
++
+ static int (*sMain)(int argc, char **argv);
+ static int sArgc;
+ static char **sArgv;
+@@ -121,6 +170,13 @@ unsigned int pc_fiber_create(void (*entry)(void *arg), void *arg) {
+             continue;
+         }
+         fiber->stack = Stack(i);
++#if defined(__arm__)
++        fiber->sp = FirstStack(fiber->stack, i + 1);
++        fiber->entry = entry;
++        fiber->arg = arg;
++        fiber->used = true;
++        return i + 1;
++#endif
+         if (getcontext(&fiber->context) != 0) {
+             fiber->stack = NULL;
+             return 0;
+@@ -158,7 +214,11 @@ void pc_fiber_switch(unsigned int fiber) {
+     Fiber *from = Get(sCurrent);
+     Fiber *to = Get(fiber);
+     sCurrent = fiber;
++#if defined(__arm__)
++    pc_fiber_swap_stacks(&from->sp, to->sp);
++#else
+     swapcontext(&from->context, &to->context);
++#endif
+     FreeZombies();
+ }
+ 
+@@ -193,3 +253,13 @@ bool pc_fiber_stack(uintptr_t address, uintptr_t *low, uintptr_t *high) {
  unsigned int pc_fiber_current(void) {
      return sCurrent;
  }
@@ -355,7 +444,7 @@ index 18084a3..805bfbc 100644
 +    if (fiber < 1 || fiber > FIBER_COUNT || !sFibers[fiber - 1].used || fiber == sCurrent) {
 +        return 0;
 +    }
-+    return sFibers[fiber - 1].context.uc_mcontext.arm_sp;
++    return sFibers[fiber - 1].sp;
 +}
 +#endif
 diff --git a/host/gpu2d.c b/host/gpu2d.c
