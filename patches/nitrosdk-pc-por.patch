@@ -2490,3 +2490,84 @@ index 29585be..ca3884f 100644
      if (OSi_ThreadInfo.isNeedRescheduling) {
          OSi_ThreadInfo.isNeedRescheduling = FALSE;
          SwitchToReadyThread();
+diff --git a/sdk/nitro/wm/wm_nitro.c b/sdk/nitro/wm/wm_nitro.c
+index 2c80866..f6a80b6 100644
+--- a/sdk/nitro/wm/wm_nitro.c
++++ b/sdk/nitro/wm/wm_nitro.c
+@@ -28,6 +28,7 @@ typedef union Answer {
+     WMCallback base;
+     WMStartParentCallback parent;
+     WMStartScanCallback scan;
++    WMStartScanExCallback scanEx;
+     WMStartConnectCallback connect;
+     WMDisconnectCallback disconnect;
+     WMStartMPCallback mp;
+@@ -179,6 +180,68 @@ WMErrCode WM_StartScan(WMCallbackFunc callback, const WMScanParam *param) {
+     return WM_ERRCODE_OPERATING;
+ }
+ 
++// por-mister: Nintendo Wi-Fi Connection's search for an access point (NitroWiFi's WCM), which PoR's shop and co-op modes
++// start. A scan of every channel asked for ends once its time is up, with nobody found, so the connection fails as on
++// a DS with no access point in range, instead of waiting for an answer that never comes
++WMErrCode WM_StartScanEx(WMCallbackFunc callback, const WMScanExParam *param) {
++    u16 channels = param != NULL ? param->channelList : 0;
++    int count = 0;
++
++    for (u16 bits = channels; bits != 0; bits &= (u16)(bits - 1)) {
++        count++;
++    }
++    unsigned long long time = param != NULL ? (unsigned long long)(count != 0 ? count : 1) * param->maxChannelTime *
++                                                  NS_PER_MS
++                                            : SCAN_MIN_NS;
++    sStatus.state = WM_STATE_SCAN;
++    Answer *answer = Queue(callback, WM_APIID_START_SCAN_EX, time > SCAN_MIN_NS ? time : SCAN_MIN_NS);
++    answer->scanEx.state = WM_STATECODE_PARENT_NOT_FOUND;
++    answer->scanEx.channelList = channels;
++    answer->scanEx.bssDescCount = 0;
++    return WM_ERRCODE_OPERATING;
++}
++
++// por-mister: the keys of an access point that is never found are taken, and the beacons' indication changes nothing
++WMErrCode WM_SetWEPKey(WMCallbackFunc callback, u16 wepmode, const u16 *wepkey) {
++    (void)wepmode;
++    (void)wepkey;
++    return Request(callback, WM_APIID_SET_WEPKEY, sStatus.state);
++}
++
++WMErrCode WM_SetWEPKeyEx(WMCallbackFunc callback, u16 wepmode, u16 wepkeyid, const u8 *wepkey) {
++    (void)wepmode;
++    (void)wepkeyid;
++    (void)wepkey;
++    return Request(callback, WM_APIID_SET_WEPKEY_EX, sStatus.state);
++}
++
++WMErrCode WM_SetBeaconIndication(WMCallbackFunc callback, u16 flag) {
++    (void)flag;
++    return Request(callback, WM_APIID_SET_BEACON_IND, sStatus.state);
++}
++
++// por-mister: the data mode of a connection to an access point, which is never made: refused, as WM does when not
++// connected
++WMErrCode WM_StartDCF(WMCallbackFunc callback, WMDcfRecvBuf *recvBuf, u16 recvBufSize) {
++    (void)callback;
++    (void)recvBuf;
++    (void)recvBufSize;
++    return WM_ERRCODE_ILLEGAL_STATE;
++}
++
++WMErrCode WM_SetDCFData(WMCallbackFunc callback, const u8 *destAdr, const u16 *sendData, u16 sendDataSize) {
++    (void)callback;
++    (void)destAdr;
++    (void)sendData;
++    (void)sendDataSize;
++    return WM_ERRCODE_ILLEGAL_STATE;
++}
++
++WMErrCode WM_EndDCF(WMCallbackFunc callback) {
++    (void)callback;
++    return WM_ERRCODE_ILLEGAL_STATE;
++}
++
+ WMErrCode WM_EndScan(WMCallbackFunc callback) {
+     return Request(callback, WM_APIID_END_SCAN, WM_STATE_IDLE);
+ }

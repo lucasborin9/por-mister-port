@@ -22,7 +22,7 @@
 #define GAME_MAIN 0x02000c3cu     // the game's NitroMain
 
 #define JUMP_PAGE 0x01ff0000u
-#define JUMP_PAGE_SIZE 0x1fb8u // then the host's port writer (HOST_PORT_WRITE) and the test room setting (SETTING_TEST_ROOM); the page from 0x2000 is the host's (port/nsp_mister/gx_ports.c)
+#define JUMP_PAGE_SIZE 0x1fb4u // then the unlock setting (SETTING_UNLOCK), the host's port writer (HOST_PORT_WRITE) and the test room setting (SETTING_TEST_ROOM); the page from 0x2000 is the host's (port/nsp_mister/gx_ports.c)
 #define JUMP_SLOT 8u
 static unsigned int sNextSlot = JUMP_PAGE; // the jump page's first free slot, after the patches'
 
@@ -446,8 +446,20 @@ int por_test_room_state(void) {
 // 80 in a new game, the same words 0, 128, 5, 80 in a test room
 #define PLAYER_HP 0x0211216Cu // HP, max HP, MP, max MP, halfwords
 
+// POR_UNLOCK=1 (a test setting for PC runs): the game's flags of what is unlocked are the byte at 17 in the
+// system data that func_020432AC gives (0x0213D348). Every check of them in the menus (DSVEdit's
+// por_unlock_everything.asm: overlays 25, 26 and 32) reads that byte: 0x40 the game beaten (the mode select, boss rush
+// courses 2 and 3), 0x02 Richter, 0x04 the Sisters, 0x08 Old Axe Armor, 0x10 the sound mode. They are set at every
+// vblank, so a save read since keeps them, and the game writes them into the save it makes
+#define SETTING_UNLOCK 0x01FF1FB4u
+#define UNLOCK_FLAGS 0x0213D359u
+#define UNLOCK_ALL 0x5Eu
+
 // The SDK layer's hook at each vblank interrupt (sdk/nitro/os/os_interrupt.c, weak there)
 void pc_debug_vblank(void) {
+    if (*(volatile unsigned int *)(PcAddress)SETTING_UNLOCK != 0) {
+        *(volatile unsigned char *)(PcAddress)UNLOCK_FLAGS |= UNLOCK_ALL;
+    }
     if (sTestArea < 0) {
         return;
     }

@@ -1,6 +1,7 @@
 # Never commit game data
 *.nds
 *.sav
+*.dsv
 Roms/
 
 # Build output

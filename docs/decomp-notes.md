@@ -248,3 +248,23 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   ("You must create saved game data before using this mode"), and none of the PC test saves has one (the file select
   says NEW GAME for every slot; the test room loads slot 0 even so). Its wireless and Wi-Fi paths need a save with a
   game file.
+- **A finished save** (the user's, from the web, a DeSmuME `.dsv`: the 64 KB save then a 122-byte footer; the save is
+  its first 65,536 bytes; `*.dsv` is git-ignored): files 1 and 2 cleared, 100%, level 99. The title menu then has
+  GAME START, SOUND MODE, RANKING, OPTIONS, BOSS RUSH MODE, CO-OP MODE and SHOP MODE.
+- **M4, the network:** Nintendo WFC (the shop's PURCHASE, and co-op) stayed at "Connecting to Nintendo Wi-Fi
+  Connection... Please wait a moment" for good, the game idle. NitroWiFi's search for an access point calls
+  WM_StartScanEx, and wm_nitro.c (the radio nobody is in range of, which ntrtwl's headers select) had no
+  WM_StartScanEx, WEP keys, DCF or beacon indication: the game's own code sent the command to an ARM7 that never
+  answers. wm_nitro.c now has them: a scan of the channels asked for ends with nobody found once its time is up, the
+  keys and the indication are taken, DCF is refused as when not connected. 138 functions patched (7 more). WFC now
+  ends with "No access point in range. Please try again." and error code 50099, then the title, as on a DS with no
+  access point. Local wireless: the shop opens (OPEN YOUR SHOP, PURCHASE); co-op as player 1 ("Looking for Player 2")
+  ends with "Wireless connection error." and the title (a DS would wait until cancelled; nobody can ever join here).
+  The shop's menus take input only from ~1.5 s after they show.
+- **M6, the bonus modes:** DSVEdit's `por_unlock_everything.asm` names every check of the unlocks in the menus
+  (overlays 25, 26, 32): each reads the byte at 17 of the system data that func_020432AC gives (0x0213D348): 0x40
+  the game beaten, 0x02 Richter, 0x04 the Sisters, 0x08 Old Axe Armor, 0x10 the sound mode. `POR_UNLOCK=1` (a PC
+  test setting, handed over at 0x01FF1FB4 as the test room is) sets them at every vblank. With it a new game offers
+  JONATHAN, RICHTER, SISTERS and OLD AXE ARMOR, then NORMAL/HARD and the name; each of the three bonus modes starts in
+  the forest and walks, jumps and attacks on the PC. With the finished save: Boss Rush (course select, the fights),
+  the sound mode and the options open and work.
