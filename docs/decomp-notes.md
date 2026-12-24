@@ -308,3 +308,11 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   cores share (0xFFFEC200) is read through /dev/mem, its rate measured against the kernel's clock over 100 ms at
   start; the host's stream clock (pc_stream_clock) takes it. Without /dev/mem (the PC) or with DOS_FAST_CLOCK=0 the
   clock stays SDL's. The log says the rate and how far the two clocks are apart after 20 ms.
+- **The mixer** (host/sound.c, MixBlock), ~10 % of the stairway on the A9 with its sample reads (Fetch 3.5 %):
+  - each channel's data is looked up in the memory map once a block (512 frames), where it all lies in one place,
+    not at every sample;
+  - the interpolation's division of doubles at each channel's every frame (some 30 cycles on the A9) is the period's
+    reciprocal, worked out once a block, with the quotient then made exact by integer products.
+  Same sound and sums in the stairway, the portrait hall and the 17,600 frames. (One run of the 17,600 frames had
+  other GPU sums at its logos and in the forest; the same build run again had the old ones: the check runs are not
+  always alike.)
