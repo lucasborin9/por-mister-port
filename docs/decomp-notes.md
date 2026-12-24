@@ -330,3 +330,6 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   handing over takes barriers (Submit was 8 % of the stairway under qemu). Same sums and sound; the stairway's game
   thread 8.13 -> 7.91 ms under qemu. The ~15 waits a frame left are all GXSTAT reads with a stack command in the ring
   (the display-list sender after a list with MTX_PUSH/POP), ~70 commands each: ~0.2 ms a frame on the A9.
+- **The geometry thread above the drawing** on core 1 (nice -15 against the drawing thread's -10): the game waits for
+  the ring at the vblank, the drawing has a frame. (A check run of the portrait hall sometimes ends a frame early, its
+  last line of sums missing; the frames drawn are the same.)

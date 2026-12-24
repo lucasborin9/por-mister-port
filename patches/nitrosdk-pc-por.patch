@@ -478,7 +478,7 @@ index bff9b57..cd67e5b 100644
              DrawLine(&drawn, y, row, out);
          } else {
 diff --git a/host/gpu3d.c b/host/gpu3d.c
-index a4eb51e..9d55ad9 100644
+index a4eb51e..058c722 100644
 --- a/host/gpu3d.c
 +++ b/host/gpu3d.c
 @@ -1,4 +1,5 @@
@@ -877,13 +877,13 @@ index a4eb51e..9d55ad9 100644
 +}
 +
 +#if defined(DOS_MISTER)
-+void dos_nsp_mister_second_core(const char *what);
++void dos_nsp_mister_second_core(const char *what, int nice);
 +#endif
 +
 +static int SDLCALL GeometryThread(void *unused) {
 +    (void)unused;
 +#if defined(DOS_MISTER)
-+    dos_nsp_mister_second_core("geometry");
++    dos_nsp_mister_second_core("geometry", -15);
 +#endif
 +    uint32_t tail = atomic_load_explicit(&sTail, memory_order_relaxed);
 +    for (;;) {

@@ -342,20 +342,21 @@ static void Wait(sem_t *s) {
 // The calling thread on the second core. Pinedra's driver keeps the thread that opened it on core 0, the game's.
 // MiSTer's main program fills core 1 with a polling loop, which yields to Pinedra's own threads by their priority
 // (its dev.c, dev_thread_nice). Without the same one, a thread there loses half its time to it. The drawing thread and
-// the host's geometry thread (por-mister) go there
-void dos_nsp_mister_second_core(const char *what) {
+// the host's geometry thread (por-mister) go there, the geometry thread above the drawing: the game waits for it at
+// the vblank, while the drawing has a frame
+void dos_nsp_mister_second_core(const char *what, int nice) {
     cpu_set_t second;
     CPU_ZERO(&second);
     CPU_SET(1, &second);
     sched_setaffinity(0, sizeof second, &second);
-    if (setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), -10) != 0 && !Fake()) {
+    if (setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), nice) != 0 && !Fake()) {
         fprintf(stderr, "dos-mister: the %s thread's priority stays as it is: %s\n", what, strerror(errno));
     }
 }
 
 static void *DrawThread(void *unused) {
     (void)unused;
-    dos_nsp_mister_second_core("drawing");
+    dos_nsp_mister_second_core("drawing", -10);
     for (;;) {
         Wait(&sStart);
         DrawAndSwap();
