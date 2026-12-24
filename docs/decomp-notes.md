@@ -407,3 +407,7 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   thread takes the same time either way, so the gain is for the MiSTer to show.
 - The host pins its helper threads to CPU 1, so parallel real-clock runs on the PC share it and their frame rates
   mean nothing.
+- On the MiSTer (af3ce6e): the stairway at 59.9 fps in four runs (lowest 5 s 59.2), its game CPU 13.4 ms median
+  (15.5 before), none of its late frames the game's; all ten places 59.9-60, no hang in 13 runs.
+- Borders: the user's five DS frames replace the DS Lite one. In red, blue and lime a faint leftover (alpha 1-26) lay
+  over the screen's opening, where it would tint the game's picture: cleared in the copies in mister/native/borders.

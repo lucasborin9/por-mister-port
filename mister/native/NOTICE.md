@@ -2,7 +2,7 @@
 
 This port contains no game data. It needs your own dump of *Castlevania: Portrait of Ruin* (USA); the game's code and
 data are read from it when the game starts. *Castlevania* and *Portrait of Ruin* are Konami's.
-The border is a DS Lite frame.
+The borders are DS frames in five colors.
 
 | Files | What | License |
 | --- | --- | --- |
