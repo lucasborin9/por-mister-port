@@ -500,7 +500,7 @@ index bff9b57..cd67e5b 100644
              DrawLine(&drawn, y, row, out);
          } else {
 diff --git a/host/gpu3d.c b/host/gpu3d.c
-index a4eb51e..571f592 100644
+index a4eb51e..a145bb5 100644
 --- a/host/gpu3d.c
 +++ b/host/gpu3d.c
 @@ -1,4 +1,5 @@
@@ -531,17 +531,20 @@ index a4eb51e..571f592 100644
  // The number of parameters of each command, and -1 for the numbers that are no command
  static int8_t sParamCounts[256];
  
-@@ -45,6 +54,9 @@ static int sPackedCount;
+@@ -45,6 +54,12 @@ static int sPackedCount;
  static int sPackedIndex;
  static uint8_t sCommand;
  static uint32_t sParams[32];
 +// por-mister: the parameters as the intake gathers them, apart from those of the command being carried out (sParams):
 +// with the geometry thread the two are on different threads
 +static uint32_t sIn[32];
++// por-mister: where a command's parameters are gathered: straight into sParams while the commands are carried out at
++// once, which saves a copy for each of the 12,000 commands of a heavy frame; sIn for the geometry thread's ring
++static uint32_t *sInto = sParams;
  static int sParamCount;
  
  // The geometry engine's state
-@@ -60,6 +72,11 @@ static int32_t sVertex[3];
+@@ -60,6 +75,11 @@ static int32_t sVertex[3];
  static int32_t sTexS, sTexT;
  static int32_t sOutS, sOutT;
  static float sR = 31, sG = 31, sB = 31;
@@ -553,7 +556,7 @@ index a4eb51e..571f592 100644
  static uint32_t sPolygonAttr, sPolygonAttrNext;
  static uint32_t sTexImage, sPaletteBase;
  static uint32_t sDiffuse, sAmbient, sSpecular, sEmission;
-@@ -76,7 +93,10 @@ static bool sBoxTestInside;
+@@ -76,7 +96,10 @@ static bool sBoxTestInside;
  static int sVertexRamCount;
  
  // The polygons gathered since the last swap, and the ones the rendering engine has
@@ -565,7 +568,7 @@ index a4eb51e..571f592 100644
  static Gpu3dPolygonList *sGathering = &sLists[0];
  Gpu3dPolygonList *pc_gpu3d_rendered = &sLists[1];
  static bool sSwapPending;
-@@ -95,6 +115,31 @@ static void Identity(Matrix *m) {
+@@ -95,6 +118,31 @@ static void Identity(Matrix *m) {
  static Matrix Multiply(const Matrix *a, const Matrix *b) {
      Matrix out;
      for (int i = 0; i < 4; i++) {
@@ -597,7 +600,7 @@ index a4eb51e..571f592 100644
          for (int j = 0; j < 4; j++) {
              int64_t sum = 0;
              for (int k = 0; k < 4; k++) {
-@@ -148,6 +193,7 @@ static void ResetEngine(void) {
+@@ -148,6 +196,7 @@ static void ResetEngine(void) {
      SDL_zeroa(sVertex);
      sTexS = sTexT = sOutS = sOutT = 0;
      sR = sG = sB = 31;
@@ -605,7 +608,7 @@ index a4eb51e..571f592 100644
      sPolygonAttr = sPolygonAttrNext = 0;
      sTexImage = sPaletteBase = 0;
      sDiffuse = sAmbient = sSpecular = sEmission = 0;
-@@ -163,17 +209,32 @@ static void ResetEngine(void) {
+@@ -163,17 +212,32 @@ static void ResetEngine(void) {
      sViewY2 = 191;
      sBoxTestInside = false;
      sVertexRamCount = 0;
@@ -640,7 +643,7 @@ index a4eb51e..571f592 100644
      if (sRenderer == NULL) {
          pc_video_gpu_failed();
          sRenderer = pc_gpu3d_software_init();
-@@ -181,6 +242,7 @@ void pc_gpu3d_init(void) {
+@@ -181,6 +245,7 @@ void pc_gpu3d_init(void) {
  }
  
  void pc_gpu3d_finish(void) {
@@ -648,7 +651,7 @@ index a4eb51e..571f592 100644
      if (*REG_DISPCAPCNT & DISPCAPCNT_ENABLE) {
          const Gpu3dPolygonList *unmixed = pc_gpu3d_interp_unmixed();
          if (unmixed != NULL) {
-@@ -191,6 +253,7 @@ void pc_gpu3d_finish(void) {
+@@ -191,6 +256,7 @@ void pc_gpu3d_finish(void) {
  }
  
  void pc_gpu3d_reset(void) {
@@ -656,7 +659,7 @@ index a4eb51e..571f592 100644
      sRenderer->finish();
      ResetEngine();
      pc_gpu3d_interp_reset();
-@@ -339,7 +402,20 @@ static void Normal(uint32_t value) {
+@@ -339,7 +405,20 @@ static void Normal(uint32_t value) {
          sOutS = (int32_t)((nx * m[0][0] + ny * m[1][0] + nz * m[2][0]) >> 21) + sTexS;
          sOutT = (int32_t)((nx * m[0][1] + ny * m[1][1] + nz * m[2][1]) >> 21) + sTexT;
      }
@@ -678,7 +681,7 @@ index a4eb51e..571f592 100644
  }
  
  // Clipping against one plane: inside where the coordinate's sign times it is at most w
-@@ -351,7 +427,7 @@ static int ClipPlane(ClipVertex *in, int count, ClipVertex *out, int axis, int s
+@@ -351,7 +430,7 @@ static int ClipPlane(ClipVertex *in, int count, ClipVertex *out, int axis, int s
      int written = 0;
      for (int i = 0; i < count; i++) {
          ClipVertex *a = &in[i];
@@ -687,7 +690,7 @@ index a4eb51e..571f592 100644
          int64_t ca = axis == 0 ? a->x : axis == 1 ? a->y : a->z;
          int64_t cb = axis == 0 ? b->x : axis == 1 ? b->y : b->z;
          int64_t da = a->w * wScale - sign * ca * cScale;
-@@ -395,20 +471,41 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+@@ -395,20 +474,41 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
      int viewX1 = state->viewport[0], viewY1 = state->viewport[1];
      int viewX2 = state->viewport[2], viewY2 = state->viewport[3];
  
@@ -736,7 +739,7 @@ index a4eb51e..571f592 100644
          n = ClipPlane(buffers[current], n, buffers[current ^ 1], planes[p][0], planes[p][1], wide);
          current ^= 1;
      }
-@@ -422,13 +519,13 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+@@ -422,13 +522,13 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
      float width = (float)(viewX2 - viewX1 + 1);
      float height = (float)(viewY2 - viewY1 + 1);
      for (int i = 0; i < n; i++) {
@@ -755,7 +758,7 @@ index a4eb51e..571f592 100644
          v->w = w / ONE;
          v->r = c->r;
          v->g = c->g;
-@@ -440,7 +537,7 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
+@@ -440,7 +540,7 @@ void pc_gpu3d_emit(Gpu3dPolygonList *list, int *vertexCount, const Gpu3dPolygonS
      float area = 0;
      for (int i = 0; i < n; i++) {
          Gpu3dVertex *a = &polygon->vertices[i];
@@ -764,7 +767,7 @@ index a4eb51e..571f592 100644
          area += a->x * b->y - b->x * a->y;
      }
      bool front = area < 0;
-@@ -471,6 +568,10 @@ static void EmitPolygon(ClipVertex *vertices, int count) {
+@@ -471,6 +571,10 @@ static void EmitPolygon(ClipVertex *vertices, int count) {
  }
  
  static void Vertex(void) {
@@ -775,7 +778,7 @@ index a4eb51e..571f592 100644
      const Matrix *clip = Clip();
      int64_t x = sVertex[0], y = sVertex[1], z = sVertex[2];
      ClipVertex v;
-@@ -480,10 +581,25 @@ static void Vertex(void) {
+@@ -480,10 +584,25 @@ static void Vertex(void) {
          sOutS = (int32_t)((x * m[0][0] + y * m[1][0] + z * m[2][0]) >> 24) + sTexS;
          sOutT = (int32_t)((x * m[0][1] + y * m[1][1] + z * m[2][1]) >> 24) + sTexT;
      }
@@ -801,7 +804,7 @@ index a4eb51e..571f592 100644
      v.r = sR;
      v.g = sG;
      v.b = sB;
-@@ -564,6 +680,15 @@ static void Execute(uint8_t command) {
+@@ -564,6 +683,15 @@ static void Execute(uint8_t command) {
      uint32_t p = sParams[0];
      Matrix n;
  
@@ -817,7 +820,7 @@ index a4eb51e..571f592 100644
      switch (command) {
      case 0x10:
          sMatrixMode = p & 3;
-@@ -807,11 +932,205 @@ static void Execute(uint8_t command) {
+@@ -807,11 +935,205 @@ static void Execute(uint8_t command) {
      }
  }
  
@@ -870,10 +873,9 @@ index a4eb51e..571f592 100644
 +    return (command >= 0x11 && command <= 0x14) || command == 0x70;
 +}
 +
-+static void Submit(uint8_t command) {
++static inline void Submit(uint8_t command) {
 +    const int n = sParamCounts[command] > 0 ? sParamCounts[command] : 0;
 +    if (!sThreaded) {
-+        SDL_memcpy(sParams, sIn, sizeof(sIn[0]) * (size_t)n);
 +        Execute(command);
 +        return;
 +    }
@@ -1011,6 +1013,7 @@ index a4eb51e..571f592 100644
 +        return;
 +    }
 +    SDL_DetachThread(thread);
++    sInto = sIn;
 +    sThreaded = true;
 +    SDL_Log("The 3D commands are carried out on a thread of their own");
 +}
@@ -1018,14 +1021,14 @@ index a4eb51e..571f592 100644
  // A parameter word for the command waiting for parameters
  static void Parameter(uint32_t word) {
 -    sParams[sParamCount++] = word;
-+    sIn[sParamCount++] = word;
++    sInto[sParamCount++] = word;
      if (sParamCount >= sParamCounts[sCommand]) {
 -        Execute(sCommand);
 +        Submit(sCommand);
          sParamCount = 0;
          sCommand = 0;
      }
-@@ -825,7 +1144,7 @@ static void NextPacked(void) {
+@@ -825,7 +1147,7 @@ static void NextPacked(void) {
          if (count == 0) {
              if (command != 0) {
                  sParamCount = 0;
@@ -1034,7 +1037,7 @@ index a4eb51e..571f592 100644
              }
              continue;
          }
-@@ -859,7 +1178,7 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
+@@ -859,7 +1181,7 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
      if (sParamCounts[command] <= 0) {
          if (sParamCounts[command] == 0) {
              sParamCount = 0;
@@ -1043,7 +1046,7 @@ index a4eb51e..571f592 100644
          }
          return;
      }
-@@ -870,6 +1189,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
+@@ -870,6 +1192,17 @@ static void PortWrite(uintptr_t addr, uint32_t word) {
      Parameter(word);
  }
  
@@ -1061,7 +1064,7 @@ index a4eb51e..571f592 100644
  void pc_gpu3d_flush(void) {
      if (!sSlotPending) {
          return;
-@@ -882,14 +1212,16 @@ void pc_gpu3d_flush(void) {
+@@ -882,14 +1215,16 @@ void pc_gpu3d_flush(void) {
      }
  }
  
@@ -1083,7 +1086,7 @@ index a4eb51e..571f592 100644
      *REG_RAM_COUNT = (uint32_t)sGathering->count | (uint32_t)sVertexRamCount << 16;
      for (int i = 0; i < 16; i++) {
          REG_CLIPMTX_RESULT[i] = clip->m[i / 4][i % 4];
-@@ -933,7 +1265,13 @@ void *pc_gpu3d_register_access(uintptr_t addr) {
+@@ -933,7 +1268,13 @@ void *pc_gpu3d_register_access(uintptr_t addr) {
          return &sSlot;
      }
      if (addr >= STATUS_FIRST && addr < STATUS_END) {
@@ -1098,7 +1101,7 @@ index a4eb51e..571f592 100644
      }
      return NULL;
  }
-@@ -947,15 +1285,21 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
+@@ -947,15 +1288,21 @@ uintptr_t pc_gpu3d_resolve(const void *storage) {
          sSlotPending = false;
          return sSlotAddr;
      }
@@ -1120,7 +1123,7 @@ index a4eb51e..571f592 100644
      if (bank < 0 || bank > 3 || !pc_compose_capture_wide(bank)) {
          return false;
      }
-@@ -965,6 +1309,7 @@ bool pc_gpu3d_draw_wide_capture(int bank) {
+@@ -965,6 +1312,7 @@ bool pc_gpu3d_draw_wide_capture(int bank) {
  
  void pc_gpu3d_vblank(void) {
      pc_gpu3d_flush();
@@ -1128,7 +1131,7 @@ index a4eb51e..571f592 100644
      sVblanks++;
      if (!sSwapPending) {
          const Gpu3dPolygonList *again = pc_gpu3d_interp_idle();
-@@ -979,11 +1324,15 @@ void pc_gpu3d_vblank(void) {
+@@ -979,11 +1327,15 @@ void pc_gpu3d_vblank(void) {
      sGathering->manualSort = (sSwapParam & 1) != 0;
      sGathering->wBuffer = (sSwapParam & 2) != 0;
      Gpu3dPolygonList *done = sGathering;
@@ -2404,7 +2407,7 @@ index 4a0ae21..fa6f273 100644
      SDL_free(sFnt);
      sFat = sFnt = NULL;
 diff --git a/host/sound.c b/host/sound.c
-index cbf81bb..ef196bb 100644
+index cbf81bb..c427790 100644
 --- a/host/sound.c
 +++ b/host/sound.c
 @@ -116,6 +116,13 @@ void pc_sound_set_focused(bool focused) {
@@ -2467,7 +2470,7 @@ index cbf81bb..ef196bb 100644
      if (CNT_FORMAT(cnt) == FORMAT_ADPCM && channel->position == loopStart) {
          channel->loopValue = channel->adpcmValue;
          channel->loopIndex = channel->adpcmIndex;
-@@ -290,6 +308,43 @@ static bool Step(int ch, Channel *channel, uint32_t cnt) {
+@@ -290,6 +308,47 @@ static bool Step(int ch, Channel *channel, uint32_t cnt) {
      return true;
  }
  
@@ -2499,11 +2502,15 @@ index cbf81bb..ef196bb 100644
 +    const uint32_t magnitude = (uint32_t)(step < 0 ? -step : step), phase = (uint32_t)channel->phase;
 +    const uint64_t a = (uint64_t)magnitude * phase; // < 2^48
 +    uint32_t q = (uint32_t)((double)magnitude * (double)phase * reciprocal); // < 2^17
-+    while (q > 0 && (uint64_t)q * period > a) {
-+        q--;
-+    }
-+    while ((uint64_t)(q + 1) * period <= a) {
-+        q++;
++    // The estimate is off only where the quotient lies within some 2^-35 of a whole number: one product confirms it
++    const uint64_t qp = (uint64_t)q * period;
++    if (qp > a || a - qp >= period) {
++        while (q > 0 && (uint64_t)q * period > a) {
++            q--;
++        }
++        while ((uint64_t)(q + 1) * period <= a) {
++            q++;
++        }
 +    }
 +    return channel->previous + (step < 0 ? -(int32_t)q : (int32_t)q);
 +}
@@ -2511,7 +2518,7 @@ index cbf81bb..ef196bb 100644
  // Writes a sample of the unit's source to its buffer, going back to the start at the end or stopping if it captures
  // once
  static void CaptureSample(int unit, int32_t input) {
-@@ -333,20 +388,16 @@ static void MixFrame(int16_t *out, int16_t *stream) {
+@@ -333,20 +392,16 @@ static void MixFrame(int16_t *out, int16_t *stream) {
          }
          Channel *channel = &sChannels[ch];
          uint64_t period = (uint64_t)(0x10000 - Reg16(ChannelReg(ch, 8))) * OUTPUT_RATE;
@@ -2536,7 +2543,7 @@ index cbf81bb..ef196bb 100644
          int32_t value = (sample * (int32_t)CNT_VOLUME(cnt) >> 7) >> kShifts[CNT_SHIFT(cnt)];
          int32_t valueLeft = value * (128 - (int32_t)CNT_PAN(cnt)) >> 7;
          int32_t valueRight = value * (int32_t)CNT_PAN(cnt) >> 7;
-@@ -390,6 +441,176 @@ static void MixFrame(int16_t *out, int16_t *stream) {
+@@ -390,6 +445,181 @@ static void MixFrame(int16_t *out, int16_t *stream) {
      stream[1] = (int16_t)SDL_clamp((right * master >> 7) / PC_STREAM_AUDIO_HEADROOM, -0x8000, 0x7fff);
  }
  
@@ -2593,7 +2600,9 @@ index cbf81bb..ef196bb 100644
 +        }                                                                                                              \
 +        if (mixed) {                                                                                                   \
 +            int32_t now;                                                                                               \
-+            if (phase >= period) {                                                                                     \
++            if (sample == previous) {                                                                                  \
++                now = previous;                                                                                        \
++            } else if (phase >= period) {                                                                              \
 +                const int32_t step = sample - previous;                                                                \
 +                now = previous + (int32_t)((int64_t)step * (int64_t)phase / (int64_t)period);                          \
 +            } else {                                                                                                   \
@@ -2601,11 +2610,14 @@ index cbf81bb..ef196bb 100644
 +                const uint32_t magnitude = (uint32_t)(step < 0 ? -step : step), at = (uint32_t)phase;                  \
 +                const uint64_t a = (uint64_t)magnitude * at;                                                           \
 +                uint32_t q = (uint32_t)((double)magnitude * (double)at * reciprocal);                                  \
-+                while (q > 0 && (uint64_t)q * period > a) {                                                            \
-+                    q--;                                                                                               \
-+                }                                                                                                      \
-+                while ((uint64_t)(q + 1) * period <= a) {                                                              \
-+                    q++;                                                                                               \
++                const uint64_t qp = (uint64_t)q * period;                                                              \
++                if (qp > a || a - qp >= period) {                                                                      \
++                    while (q > 0 && (uint64_t)q * period > a) {                                                        \
++                        q--;                                                                                           \
++                    }                                                                                                  \
++                    while ((uint64_t)(q + 1) * period <= a) {                                                          \
++                        q++;                                                                                           \
++                    }                                                                                                  \
 +                }                                                                                                      \
 +                now = previous + (step < 0 ? -(int32_t)q : (int32_t)q);                                                \
 +            }                                                                                                          \
@@ -2713,7 +2725,7 @@ index cbf81bb..ef196bb 100644
  // Plays the output slightly faster or slower to keep the device's queue near its target as the DS's clock and the
  // device's drift apart, around the speed the clock runs at to follow the display (pc_lcd_display_scale). The change
  // stays too small to hear as pitch, so output the game falls behind on is a gap
-@@ -401,13 +622,26 @@ static void AdjustRate(int queued) {
+@@ -401,13 +631,26 @@ static void AdjustRate(int queued) {
  }
  
  void pc_sound_advance(uint64_t ns) {
@@ -2741,7 +2753,7 @@ index cbf81bb..ef196bb 100644
              MixFrame(&chunk[i * 2], &streamed[i * 2]);
          }
          pc_stream_audio(streamed, count, sMixedFrames);
-@@ -419,6 +653,11 @@ void pc_sound_advance(uint64_t ns) {
+@@ -419,6 +662,11 @@ void pc_sound_advance(uint64_t ns) {
                  SDL_FlushIO(sDump);
              }
          }

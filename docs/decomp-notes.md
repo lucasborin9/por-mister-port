@@ -373,3 +373,12 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   as the game's code does, step for step, its words straight to the host's port writer; modes other than 0-2 run the
   game's code through a trampoline. The stairway's picture and sound are byte-identical; ~0.6 ms a frame on the A9 by
   the stubs' share of its profile.
+- The 3D commands' parameters are gathered straight into what Execute reads while the commands are carried out at
+  once: no copy for each command.
+- The mixer by the A9's own profile (samples by address in pc_sound_advance): the hottest instructions were the
+  exactness corrections after the interpolation's division, two loops of 64-bit products for every sample of every
+  channel, some 17 % of the mixer. One product now confirms the estimate, which is off only where the quotient lies
+  within ~2^-35 of a whole number; the loops are left for that case. A sample equal to the one before needs no
+  interpolation. Picture and sound byte-identical.
+- The stairway check (cc.sh) varies between runs of the same build: its sound came out 1806ef7c... instead of
+  348a838f... twice, and its picture sum once differed; a rerun gives the baselines.
