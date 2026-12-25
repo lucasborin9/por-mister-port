@@ -437,4 +437,5 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   and stuck without the hint, not opened with it. (SDL's virtual pads skip the ignore list, so they can't test this.)
 - **Faster `Decode`** (gpu3d_gl.c): one loop per texture format, for the late frames when a new room's textures load.
   1,500 random textures decode the same as before; the gate's picture and sound are identical (story 30d81e4b, ef7f679f).
-- Neither is tested on the MiSTer yet. OoE's 16-bit textures (`DOS_GL_TEX16`) were not taken over.
+- On the MiSTer the user reports the build works (v0.9.0-1-gdeb53b2, 2026-12-25); its log is not read and the doors are not
+  timed yet. OoE's 16-bit textures (`DOS_GL_TEX16`) were not taken over.
