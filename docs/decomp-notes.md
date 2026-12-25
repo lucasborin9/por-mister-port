@@ -445,5 +445,6 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   tiles"). Mirrored tiles, corners a little off the pixel, and Pinedra's two samples a pixel gave lines at 2.5x.
 - `FitAxis`, `FitQuad` (gpu3d_gl.c) and `Side`, `Sides` (gpu2d_gl.c) put quads shown texel for pixel on whole window pixels.
 - Four rooms, four frames each, with Mesa at 2.5x, pixels in lines before and after: 0:11:0 1,033 -> 0; 0:3:4 1,762 -> 0;
-  0:5:2 1,431 -> 0; 0:9:3 236 -> 240, its 3D castle, which is left alone. Not checked with Pinedra's model for PoR, and not yet
-  tested on the MiSTer.
+  0:5:2 1,431 -> 0; 0:9:3 236 -> 240, its 3D castle, which is left alone. Not checked with Pinedra's model for PoR.
+- On the MiSTer the first version (a93b9e2) held 59.1 to 60 fps in two logs, 15,600 frames of play. It left a gap a pixel high
+  beside scaled pieces of a sprite (OoE showed it); their sides now go by the same rule. That version is not tested there yet.
