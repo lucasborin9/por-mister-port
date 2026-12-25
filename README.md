@@ -8,7 +8,7 @@ and the Pinedra GPU core draws both screens. It runs at 60 fps. It is built the 
 You need your own USA ROM dump (game code `ACBE`). No game data is included, and nothing extracted from the ROM is
 ever committed.
 
-**Status (2026-12-24, 0.9.0):** playable, but nobody has played it from start to finish on a MiSTer yet. Ten rooms and
+**Status (2026-12-25, 0.9.1):** playable, but nobody has played it from start to finish on a MiSTer yet. Ten rooms and
 bosses chosen for being heavy average 59.9–60 fps there. What's left for 1.0 is a full play-through and fixing what
 players find.
 
@@ -72,6 +72,9 @@ Select, L and R belong to the game only. The last display style you chose is rem
 - **Voiced dialogue** went from 33 to 60 fps, without sound gaps: the game's streaming thread no longer uses up the CPU
   while a voice plays.
 - **Nintendo WFC menus** used to wait at "Connecting" for good.
+- **Buttons stuck from the start** (0.9.1): a button held while the game started could stay down for the whole run.
+- **New rooms:** their textures are prepared faster, which should shorten the hitch at some doors (not yet measured on a
+  MiSTer).
 - Test modes that load any room, and a tour that measures the frame rate in ten of them (see Testing).
 
 ## Known issues
