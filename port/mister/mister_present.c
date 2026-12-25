@@ -488,7 +488,7 @@ static void SetupState(void) {
 // event's count in [31:16] and its type in [15:12]). Type 3 is player 1's buttons ([0] right [1] left [2] down
 // [3] up, then A B X Y L R Select Start L2 R2 L3 R3 from bit 4), type 4 its sticks (x, y, rx, ry as signed
 // bytes). Player 1 becomes an SDL virtual gamepad, "MiSTer gamepad", so the frontend's own controller code reads
-// it as it reads any pad (run_play.sh hides the pads SDL itself finds: main holds them, they send nothing).
+// it as it reads any pad (InputOpen hides the pads SDL itself finds: main holds them, they send nothing).
 #define PND_CTRL 0x31000000u
 #define PND_CTRL_SIZE 0x3000u
 #define PAD_VENDOR 0x1209
@@ -520,6 +520,12 @@ static void InputOpen(void) {
     }
     sCtl = c;
     sNext = sCtl[0x2000 / 4]; // what happens from now on
+
+    // Only this pad for SDL. It would open the real one too and read once what is held on it, and as main keeps that pad
+    // to itself its release never comes: a button held while the game started stayed down for the whole run
+    char only[24];
+    snprintf(only, sizeof only, "0x%04x/0x%04x", PAD_VENDOR, PAD_PRODUCT);
+    SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, only); // before pc_input_init starts the gamepads
 
     SDL_VirtualJoystickDesc desc;
     SDL_INIT_INTERFACE(&desc);

@@ -429,3 +429,12 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
 - **Soak:** seven paced runs (0:9:3 and 0:11:0 twice, 0:7:2, 9,000 frames of the story twice), 60 fps, no hang.
 - `tools/check` (from OoE) has the gate, soak and timing scripts, `port.env` PoR's settings; the save is a copy at
   `~/por-mister/src/test-saves/tour.sav`. CHECK_HOST and CHECK_MODULE take another build's binaries.
+
+### Two more from Order of Ecclesia (2026-12-25)
+- **A button stuck for the whole run:** SDL opened the real pad beside our "MiSTer gamepad" and read once what was held on
+  it. MiSTer's main program keeps that pad to itself, so the release never came. `InputOpen` (mister_present.c) now has SDL
+  ignore every pad but ours. Checked under qemu with SDL's own Linux driver and a made-up pad with a button held: opened
+  and stuck without the hint, not opened with it. (SDL's virtual pads skip the ignore list, so they can't test this.)
+- **Faster `Decode`** (gpu3d_gl.c): one loop per texture format, for the late frames when a new room's textures load.
+  1,500 random textures decode the same as before; the gate's picture and sound are identical (story 30d81e4b, ef7f679f).
+- Neither is tested on the MiSTer yet. OoE's 16-bit textures (`DOS_GL_TEX16`) were not taken over.

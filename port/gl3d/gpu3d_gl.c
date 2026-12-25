@@ -419,7 +419,9 @@ static uint16_t Mix555(uint16_t a, uint16_t b, int wa, int wb, int total) {
     return out;
 }
 
-static void Decode(const TexInfo *t, uint32_t *out) {
+static const int kBits[8] = {0, 8, 2, 4, 8, 2, 8, 16}; // a texel's, by format
+
+static void DecodeAny(const TexInfo *t, uint32_t *out) {
     const int w = t->width, h = t->height;
     const uint32_t base = t->base, pal = t->palette;
     uint32_t lut[256];
@@ -492,6 +494,62 @@ static void Decode(const TexInfo *t, uint32_t *out) {
     }
 }
 
+// The usual texture: its texels in one slot, a palette or 16-bit colours. A new screen brings up to 70 at once, and
+// DecodeAny, which works out the format and the slot for each texel, took some 30 ns for each: a late frame at a door
+static void Decode(const TexInfo *t, uint32_t *out) {
+    const uint32_t count = (uint32_t)(t->width * t->height), size = count * (uint32_t)kBits[t->format] / 8;
+    const uint8_t *in = sTex[(t->base >> 17) & 3];
+    if (in == NULL || t->format == 0 || t->format == 5 || (t->base & 0x1ffff) + size > TEXTURE_SLOT_SIZE) {
+        DecodeAny(t, out);
+        return;
+    }
+    in += t->base & 0x1ffff;
+    uint32_t lut[256];
+    const bool first = t->color0Transparent;
+    switch (t->format) {
+    case 1: // 5 bits of colour, 3 of alpha
+        for (uint32_t i = 0; i < 256; i++) {
+            const int a3 = (int)(i >> 5);
+            lut[i] = Rgba(PalColor(t->palette + (i & 31) * 2), a3 * 4 + a3 / 2);
+        }
+        break;
+    case 6: // 3 bits of colour, 5 of alpha
+        for (uint32_t i = 0; i < 256; i++) {
+            lut[i] = Rgba(PalColor(t->palette + (i & 7) * 2), (int)(i >> 3));
+        }
+        break;
+    case 7:
+        for (uint32_t i = 0; i < count; i++) {
+            const uint32_t v = (uint32_t)in[2 * i] | (uint32_t)in[2 * i + 1] << 8;
+            out[i] = ((v & 0x1f) << 3 | (v & 0x1f) >> 2) | ((v & 0x3e0) << 6 | (v & 0x380) << 1) |
+                     ((v & 0x7c00) << 9 | (v & 0x7000) << 4) | ((v & 0x8000) ? 0xff000000u : 0);
+        }
+        return;
+    default: {
+        const uint32_t colors = 1u << kBits[t->format];
+        for (uint32_t i = 0; i < colors; i++) {
+            lut[i] = Rgba(PalColor(t->palette + i * 2), i == 0 && first ? 0 : 31);
+        }
+        break;
+    }
+    }
+    if (t->format == 2) {
+        for (uint32_t i = 0; i < size; i++, out += 4) {
+            const uint32_t v = in[i];
+            out[0] = lut[v & 3], out[1] = lut[(v >> 2) & 3], out[2] = lut[(v >> 4) & 3], out[3] = lut[v >> 6];
+        }
+    } else if (t->format == 3) {
+        for (uint32_t i = 0; i < size; i++, out += 2) {
+            const uint32_t v = in[i];
+            out[0] = lut[v & 15], out[1] = lut[v >> 4];
+        }
+    } else {
+        for (uint32_t i = 0; i < count; i++) {
+            out[i] = lut[in[i]];
+        }
+    }
+}
+
 // FNV-1a over a range of texture or palette memory, a slot's run at a time
 static uint32_t HashRange(bool palette, uint32_t address, uint32_t length, uint32_t h) {
     while (length > 0) {
@@ -534,8 +592,6 @@ static uint32_t HashRange(bool palette, uint32_t address, uint32_t length, uint3
     }
     return h;
 }
-
-static const int kBits[8] = {0, 8, 2, 4, 8, 2, 8, 16}; // a texel's, by format
 
 static void MarkUsed(const Gpu3dPolygonList *list) {
     static const uint32_t kPalette[8] = {0, 64, 8, 32, 512, 0, 16, 0}; // bytes, as HashTexture reads them
