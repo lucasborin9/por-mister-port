@@ -212,6 +212,28 @@ static void Place(const G2glRect *rect) {
     sBox[2] = -1;
 }
 
+// A side at the DS's column or line at, from the window's origin, k times as large, put on a whole pixel of the window; in
+// *inside how far into the DS's pixels it then is, with a tenth more. At 2.5 times half the sides fall in the middle of a
+// window pixel: Pinedra, with two samples a pixel and the texture at its middle, mixed both sides there, one of them read
+// past its end, and mirrored sprites began with the texel before them. Thin lines, both
+static float Side(float origin, float k, float at, float *inside) {
+    const float side = ceilf(origin + at * k - 0.5f);
+    *inside = (side - origin) / k - at + 0.1f;
+    return side;
+}
+
+// A rectangle of the DS's screen with its texture texel for pixel, s0 to s1 and t0 to t1, inv the size of a texel
+static void Sides(float x, float y, float w, float h, float inv, float *xy, float *s0, float *t0, float *s1, float *t1) {
+    float in[4];
+    const float l = Side(sRect.x, sKx, x, &in[0]), r = Side(sRect.x, sKx, x + w, &in[1]);
+    const float t = Side(sRect.y, sKy, y, &in[2]), b = Side(sRect.y, sKy, y + h, &in[3]);
+    const float ws = *s1 > *s0 ? inv : -inv, wt = *t1 > *t0 ? inv : -inv;
+    *s0 += in[0] * ws, *s1 += in[1] * ws;
+    *t0 += in[2] * wt, *t1 += in[3] * wt;
+    const float out[8] = {l, t, r, t, r, b, l, b};
+    memcpy(xy, out, sizeof out);
+}
+
 // The window pixels whose centres lie in columns x0 to x1 and lines y0 to y1 of the DS's screen
 static void SetBox(int x0, int y0, int x1, int y1) {
     const int l = (int)ceilf(sRect.x + (float)x0 * sKx - 0.5f), r = (int)ceilf(sRect.x + (float)x1 * sKx - 0.5f);
@@ -449,8 +471,10 @@ static void DrawPages(const Pages *p, uint8_t alpha) {
     for (int i = 0; i < p->count; i++) {
         const float x = p->at[i].x, y = p->at[i].y;
         UseTexture(p->at[i].tex);
-        Rect(sRect.x + x * sKx, sRect.y + y * sKy, sRect.x + (x + PAGE) * sKx, sRect.y + (y + PAGE) * sKy, 0, 0, 1, 1,
-             alpha);
+        float xy[8], s0 = 0, t0 = 0, s1 = 1, t1 = 1;
+        Sides(x, y, PAGE, PAGE, 1.0f / PAGE, xy, &s0, &t0, &s1, &t1);
+        const float st[8] = {s0, t0, s1, t0, s1, t1, s0, t1};
+        Quad(xy, st, 255, alpha);
     }
 }
 
@@ -661,10 +685,7 @@ static void DrawSprites(int engine, const G2glEngine *e, const ObjList *list, bo
                 t0 = t1;
                 t1 = tmp;
             }
-            const float l = sRect.x + x * sKx, t = sRect.y + y * sKy;
-            const float r = sRect.x + (x + w) * sKx, b = sRect.y + (y + h) * sKy;
-            const float plain[8] = {l, t, r, t, r, b, l, b};
-            memcpy(xy, plain, sizeof xy);
+            Sides(x, y, w, h, inv, xy, &s0, &t0, &s1, &t1);
         } else {
             // Texture = A (screen - centre) + texture centre, A in 8.8: the sprite's corners go to the screen by A's
             // inverse

@@ -439,3 +439,11 @@ start in the same run. Then, after the A press, it slows to a crawl while its ba
   1,500 random textures decode the same as before; the gate's picture and sound are identical (story 30d81e4b, ef7f679f).
 - On the MiSTer (v0.9.0-1-gdeb53b2, 2026-12-25): the log shows only our pad opened, where the five earlier logs show the
   real one too; 59.1 to 60 fps over 8,700 frames of play. The doors are not timed on their own yet. OoE's 16-bit textures (`DOS_GL_TEX16`) were not taken over.
+
+### Thin lines between tiles at fill (2026-12-25)
+- Found through DoS's GitHub issue 1; the causes and the fix are in DoS's `docs/native-port-plan.md` ("Thin lines between
+  tiles"). Mirrored tiles, corners a little off the pixel, and Pinedra's two samples a pixel gave lines at 2.5x.
+- `FitAxis`, `FitQuad` (gpu3d_gl.c) and `Side`, `Sides` (gpu2d_gl.c) put quads shown texel for pixel on whole window pixels.
+- Four rooms, four frames each, with Mesa at 2.5x, pixels in lines before and after: 0:11:0 1,033 -> 0; 0:3:4 1,762 -> 0;
+  0:5:2 1,431 -> 0; 0:9:3 236 -> 240, its 3D castle, which is left alone. Not checked with Pinedra's model for PoR, and not yet
+  tested on the MiSTer.

@@ -915,6 +915,73 @@ static bool FogBlack(void) {
     return !(REG_DISP3DCNT & DISP3DCNT_FOG_ALPHA_ONLY) && REG_FOG_COLOR == 0;
 }
 
+// The Cortex-A9 has no instruction for floorf: a call each time, for some 2,000 numbers a frame
+static inline int Floor(float x) {
+    const int i = (int)x;
+    return i - ((float)i > x);
+}
+static inline int Ceil(float x) {
+    const int i = (int)x;
+    return i + ((float)i < x);
+}
+
+// A quad that shows its texture texel for pixel, as the games' tiles and most sprites are, put on whole pixels of the
+// window, with every one of them taking the texel the DS shows there. Else thin lines come up between tiles, most of all
+// at 2.5 times, where the window's pixels have their middle 0, 0.2, 0.4, 0.6 or 0.8 into a DS pixel:
+// - the games draw mirrored tiles a quarter of a texel back, so the last pixels took the texel beside the tile;
+// - the corners come out some 0.02 off the whole DS pixel, so the first pixels took the tile above, past its end;
+// - Pinedra takes two samples a pixel and the texture at its middle: a side inside a pixel mixed the two tiles, one of
+//   them read past its end.
+// Along one axis, from p0 to p1 with the texture from s0 to s1; the DS's 0 is at view in the window, k times as large.
+// False: scaled, left as it is
+static bool FitAxis(float view, float k, float perK, float *p0, float *p1, float *s0, float *s1) {
+    const float length = *p1 - *p0, texels = *s1 - *s0, size = fabsf(length);
+    if (!(size >= 0.5f) || !(fabsf(fabsf(texels) - size) <= 0.1f)) {
+        return false;
+    }
+    const float pixel = (float)Floor((*p0 + *p1) * 0.5f), way = (texels > 0) == (length > 0) ? 1.0f : -1.0f;
+    // Where the texture is at that pixel's left or top side: the side of the texel in its middle, and a tenth inside,
+    // which leaves the same room before the first of the window's pixels as after the last
+    const float at = (float)Floor(*s0 + (pixel + 0.5f - *p0) * way) + (way > 0 ? 0.1f : 0.9f);
+    // The DS's pixels are those whose middle lies inside, and then the window's likewise
+    *p0 = ((float)Ceil(view + (float)Ceil(*p0 - 0.5f) * k - 0.5f) - view) * perK;
+    *p1 = ((float)Ceil(view + (float)Ceil(*p1 - 0.5f) * k - 0.5f) - view) * perK;
+    *s0 = at + (*p0 - pixel) * way;
+    *s1 = at + (*p1 - pixel) * way;
+    return true;
+}
+
+static bool Near(float a, float b) { return fabsf(a - b) < 0.05f; } // clipping leaves a little between equal ones
+
+// The polygon's vertices, or copies on the DS's pixels
+static const Gpu3dVertex *FitQuad(const Gpu3dPolygon *p, Gpu3dVertex fit[4]) {
+    const Gpu3dVertex *v = p->vertices;
+    if (p->vertexCount != 4 || v[0].w != 1.0f || v[1].w != 1.0f || v[2].w != 1.0f || v[3].w != 1.0f) {
+        return v; // cut by the screen's side, or part of something in perspective
+    }
+    // The corners beside the first one along x and along y
+    const int h = Near(v[0].y, v[1].y) ? 1 : 3, u = 4 - h;
+    if (!Near(v[h].y, v[0].y) || !Near(v[u].x, v[0].x) || !Near(v[2].x, v[h].x) || !Near(v[2].y, v[u].y) ||
+        !Near(v[h].t, v[0].t) || !Near(v[u].s, v[0].s) || !Near(v[2].s, v[h].s) || !Near(v[2].t, v[u].t)) {
+        return v;
+    }
+    static float kx, ky, perKx, perKy;
+    if (kx != sViewKx || ky != sViewKy) {
+        kx = sViewKx, ky = sViewKy;
+        perKx = 1.0f / kx, perKy = 1.0f / ky;
+    }
+    memcpy(fit, v, 4 * sizeof *v);
+    if (FitAxis(sViewX, sViewKx, perKx, &fit[0].x, &fit[h].x, &fit[0].s, &fit[h].s)) {
+        fit[u].x = fit[0].x, fit[u].s = fit[0].s;
+        fit[2].x = fit[h].x, fit[2].s = fit[h].s;
+    }
+    if (FitAxis(sViewY, sViewKy, perKy, &fit[0].y, &fit[u].y, &fit[0].t, &fit[u].t)) {
+        fit[h].y = fit[0].y, fit[h].t = fit[0].t;
+        fit[2].y = fit[u].y, fit[2].t = fit[u].t;
+    }
+    return fit;
+}
+
 static void AddPolygon(const Gpu3dPolygon *p, bool wBuffer) {
     uint32_t attr = p->attr;
     int mode = ATTR_MODE(attr);
@@ -948,8 +1015,10 @@ static void AddPolygon(const Gpu3dPolygon *p, bool wBuffer) {
         sFogLogged = true;
     }
     int first = sVertexCount;
+    Gpu3dVertex fit[4];
+    const Gpu3dVertex *vertices = textured ? FitQuad(p, fit) : p->vertices;
     for (int k = 0; k < p->vertexCount; k++) {
-        const Gpu3dVertex *v = &p->vertices[k];
+        const Gpu3dVertex *v = &vertices[k];
         GlVertex *o = &sVertices[sVertexCount++];
         float w = v->w > 1e-6f ? v->w : 1e-6f;
         float depth = wBuffer ? w / (w + 1.0f) : v->z * (1.0f / 16777216.0f);
