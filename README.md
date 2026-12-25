@@ -73,6 +73,7 @@ Select, L and R belong to the game only. The last display style you chose is rem
   while a voice plays.
 - **Nintendo WFC menus** used to wait at "Connecting" for good.
 - **Buttons stuck from the start** (0.9.1): a button held while the game started could stay down for the whole run.
+- **Thin lines between tiles** (0.9.1): one-pixel lines showed in the picture, most of all when it fills the screen on HDMI.
 - **New rooms:** their textures are prepared faster, which should shorten the hitch at some doors (not yet measured on a
   MiSTer).
 - Test modes that load any room, and a tour that measures the frame rate in ten of them (see Testing).
