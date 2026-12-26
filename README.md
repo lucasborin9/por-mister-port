@@ -8,7 +8,7 @@ and the Pinedra GPU core draws both screens. It runs at 60 fps. It is built the 
 You need your own USA ROM dump (game code `ACBE`). No game data is included, and nothing extracted from the ROM is
 ever committed.
 
-**Status (2026-12-25, 0.9.1):** playable, but nobody has played it from start to finish on a MiSTer yet. Ten rooms and
+**Status (2026-12-26, 0.9.2):** playable, but nobody has played it from start to finish on a MiSTer yet. Ten rooms and
 bosses chosen for being heavy average 59.9–60 fps there. What's left for 1.0 is a full play-through and fixing what
 players find.
 
