@@ -8,11 +8,12 @@
 #   DOS_BORDER=<file or folder>               the borders (default the folder borders/ here)
 #   DOS_PIP_SIZE=N                            the small screen's width in percent (fill only)
 #   PND_240P=1                                240 lines without interlace, for a 15 kHz CRT
+#   KEEP_LOGS=1                               every session from the menu leaves its log, buttons and save in logs/
 if [ -f "$HERE/settings.txt" ]; then
   while IFS='=' read -r KEY VALUE; do
     VALUE="$(echo "$VALUE" | tr -d '\r')"
     case "$KEY" in
-      DOS_SCREENS|DOS_SCALE|DOS_BORDER|DOS_PIP_CORNER|DOS_PIP_MAIN|DOS_PIP_SIZE|PND_240P)
+      DOS_SCREENS|DOS_SCALE|DOS_BORDER|DOS_PIP_CORNER|DOS_PIP_MAIN|DOS_PIP_SIZE|PND_240P|KEEP_LOGS)
         eval "[ -n \"\${$KEY+x}\" ]" || export "$KEY=$VALUE" ;;
     esac
   done < "$HERE/settings.txt"

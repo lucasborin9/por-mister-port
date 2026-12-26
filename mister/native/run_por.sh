@@ -1,6 +1,8 @@
 #!/bin/sh
 # Portrait of Ruin on NitroSDK-PC's host on the MiSTer, drawn by the GPU.
 #   sh /media/fat/por-native/run_por.sh [seconds, default 180]
+#   sh /media/fat/por-native/run_por.sh log      starts the game as MiSTer's menu does, as long as you like, and keeps this session's log, buttons and
+#                                                 save in logs/ (KEEP_LOGS=1 in settings.txt: every session's)
 #   sh /media/fat/por-native/run_por.sh measure  plays by itself into the castle grounds (~5 min) and notes where the time goes
 #                                                 from the forest dialogue on (PROFILE_FROM=<frame> to choose); leave the controller alone. It starts
 #                                                 without a save and never touches yours
@@ -33,6 +35,22 @@ ROM="$HERE/Castlevania - Portrait of Ruin (USA).nds"
 [ -f "$ROM" ] || { echo "Put your ROM here first: $ROM"; exit 1; }
 
 . "$HERE/settings.sh"
+
+# log: the game as MiSTer's menu starts it, this once with its files kept in logs/ (play.sh)
+if [ "$SECS" = log ]; then
+  MGL="/media/fat/_Other/CV Portrait of Ruin.mgl"
+  [ -f "$MGL" ] || { echo "Run por_setup from MiSTer's Scripts menu first"; exit 1; }
+  OTHER="$(cat /tmp/por-native.lock/pid 2>/dev/null)"
+  if [ -n "$OTHER" ] && grep -qE "run_por|play.sh" "/proc/$OTHER/cmdline" 2>/dev/null; then
+    echo "The game is running: leave it first (load another core or the menu)"; exit 1
+  fi
+  "$HERE/launcher.sh"; sleep 1 # does nothing if it already waits for the core
+  touch /tmp/por-log-next
+  ( echo "load_core $MGL" > /dev/MiSTer_cmd ) & CMD=$!
+  sleep 1; kill $CMD 2>/dev/null
+  echo "Portrait of Ruin is starting. Play as long as you like; this session's files go to $HERE/logs"
+  exit 0
+fi
 
 # One run at a time: two would share the GPU and the sound, and the first to end would load the menu over the other
 LOCK=/tmp/por-native.lock

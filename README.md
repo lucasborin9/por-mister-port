@@ -35,9 +35,10 @@ The display is chosen while playing (see Controls) and remembered. The few other
 (see Settings). Running **por_setup** again does no harm; `por_setup.sh --off` (over ssh) takes the game out of the
 menu and the launcher out of the boot.
 
-Each game started from the menu leaves its log, its buttons (`.inputs`) and the save as it was at the start (`.sav`)
-in `por-native/logs/` (the last ten runs). Those three files let the run be replayed on a PC, so they make a complete
-bug report.
+A game started from the menu leaves no files but your save. To report a problem, record a session: start the game with
+`sh /media/fat/por-native/run_por.sh log` over ssh, or put `KEEP_LOGS=1` in `settings.txt` to record every session. Each
+recorded session leaves its log, its buttons (`.inputs`) and the save as it was at the start (`.sav`) in
+`por-native/logs/` (the last ten). Those three files let the run be replayed on a PC, so they make a complete bug report.
 
 ## Controls
 
@@ -105,6 +106,7 @@ display code is shared with the Dawn of Sorrow port.
 | `DOS_SCALE` | `int` (default: 2×, every pixel the same size), `fill` (the whole picture, 2.5×), `border` (2× with the first border) |
 | `DOS_BORDER` | a border PNG or a folder of them (default `borders/`) |
 | `PND_240P=1` | 240 lines without interlace, for a 15 kHz CRT |
+| `KEEP_LOGS=1` | every session started from the menu leaves its files in `logs/` (default: none) |
 
 For "full screen" stretched to a 16:9 TV, use the core's OSD: Video → Aspect ratio → Full screen.
 
@@ -119,6 +121,7 @@ black, blue, lime, red and white.
 | Command | What it does |
 | --- | --- |
 | `sh /media/fat/por-native/run_por.sh [seconds]` | Plays (default 180 seconds). |
+| `run_por.sh log` | Starts the game as the menu does, with no time limit, and keeps this session's files in `logs/`. |
 | `run_por.sh measure` | Plays by itself from a new game into the castle grounds (about 6 minutes) and measures where the time goes. Leave the controller alone; your save isn't touched. |
 | `run_por.sh tour` | Plays ten heavy rooms and bosses for a minute each (about 12 minutes) and lists the frame rate of each. Start the game once first, so that there is a save; it uses a copy. |
 | `run_por.sh replay por-<time> [from] [to]` | Plays one of your runs again (next to the script or in `logs/`) from its `.inputs` and `.sav`, up to frame `to` (default 15000), and measures from frame `from` on (default 6500). |
